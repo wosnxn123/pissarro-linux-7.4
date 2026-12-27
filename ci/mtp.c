@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/f_mtp.h>
 #include <linux/usbdevice_fs.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -52,6 +54,38 @@ static int number(const char *path)
 	close(fd);
 	buf[n] = '\0';
 	return atoi(buf);
+}
+
+static void state_is(const char *expected)
+{
+	char buf[32];
+	int fd = open("/sys/class/android_usb/android0/state", O_RDONLY);
+
+	CHECK(fd >= 0);
+	ssize_t n = read(fd, buf, sizeof(buf));
+	CHECK(n == (ssize_t)strlen(expected) + 1 && buf[n - 1] == '\n');
+	buf[n - 1] = '\0';
+	CHECK(!strcmp(buf, expected));
+	close(fd);
+}
+
+/* UsbDeviceManager observes this exact devpath, not the UDC's state attribute. */
+static void expect_event(int fd, const char *state)
+{
+	char buf[8192];
+
+	for (;;) {
+		ssize_t n = recv(fd, buf, sizeof(buf), 0);
+		CHECK(n > 0 && buf[n - 1] == '\0');
+		if (strcmp(buf, "change@/devices/virtual/android_usb/android0"))
+			continue;
+		for (const char *p = buf; p < buf + n; p += strlen(p) + 1) {
+			if (!strncmp(p, "USB_STATE=", 10)) {
+				CHECK(!strcmp(p + 10, state));
+				return;
+			}
+		}
+	}
 }
 
 static void transfer(int fd, unsigned ep, void *data, unsigned len)
@@ -123,8 +157,12 @@ static void session(int fd, const char *function, int mtp)
 		.fd = memfd_create("camera-object", 0), .length = sizeof(object),
 		.offset = 7, .command = 0x1009, .transaction_id = 42,
 	};
+	struct sockaddr_nl addr = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+	int events = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT);
 	int status;
 
+	CHECK(events >= 0 && bind(events, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+	state_is("DISCONNECTED");
 	CHECK(range.fd >= 0 && pwrite(range.fd, object, sizeof(object), range.offset) == sizeof(object));
 	CHECK(symlink(function, LINK) == 0);
 	put(GADGET "UDC", "dummy_udc.0");
@@ -135,6 +173,9 @@ static void session(int fd, const char *function, int mtp)
 		host(mtp);
 		_exit(0);
 	}
+	expect_event(events, "CONNECTED");
+	expect_event(events, "CONFIGURED");
+	state_is("CONFIGURED");
 	CHECK(read(fd, buf, 512) == sizeof(command) && !memcmp(buf, command, sizeof(command)));
 	CHECK(ioctl(fd, MTP_SEND_FILE_WITH_HEADER, &range) == 0);
 	CHECK(ftruncate(range.fd, 0) == 0);
@@ -144,7 +185,16 @@ static void session(int fd, const char *function, int mtp)
 	close(range.fd);
 	CHECK(ioctl(fd, MTP_SEND_EVENT, &notice) == 0);
 	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
-	put(GADGET "UDC", "\n");
+	put(PORT "bConfigurationValue", "-1");
+	expect_event(events, "CONNECTED");
+	state_is("CONNECTED");
+	put(PORT "bConfigurationValue", "1");
+	expect_event(events, "CONFIGURED");
+	state_is("CONFIGURED");
+	put(GADGET "UDC", mtp ? "none" : "\n");
+	expect_event(events, "DISCONNECTED");
+	state_is("DISCONNECTED");
+	close(events);
 	CHECK(unlink(LINK) == 0);
 	CHECK(write(fd, command, sizeof(command)) == -1 && errno == ENODEV);
 	while (access(PORT "devnum", F_OK) == 0)
@@ -177,7 +227,7 @@ int main(void)
 	close(fd);
 	CHECK(rmdir(GADGET "functions/mtp.gs0") == 0);
 	CHECK(rmdir(GADGET "configs/b.1") == 0);
-	printf("%zu-bit MTP/PTP: command, file upload/download, event, disconnect and rebind passed\n",
+	printf("%zu-bit MTP/PTP: command, file upload/download, event, USB_STATE, disconnect and rebind passed\n",
 	       sizeof(void *) * 8);
 	return 0;
 }

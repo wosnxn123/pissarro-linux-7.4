@@ -126,6 +126,9 @@ static void check_usb(void)
 	puts("ADB FunctionFS control endpoint ready");
 	check_program("/mtp64");
 	check_program("/mtp32");
+	if (umount("/adb") || rmdir("/config/usb_gadget/g1/functions/ffs.adb") ||
+	    rmdir("/config/usb_gadget/g1") || !access("/sys/class/android_usb/android0/state", F_OK))
+		fail("USB gadget removal");
 }
 
 int main(void)

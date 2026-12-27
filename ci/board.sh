@@ -70,6 +70,42 @@ check_board() {
         echo 'Unexpected M-PHY override; MT6877 uses LK handoff' >&2
         exit 1
     fi
+    local adc sensor zone index channel trip
+    adc=$(fdtget -t i "$tree" /auxadc@11001000 phandle)
+    expect s /auxadc@11001000 compatible mediatek,mt6877-auxadc
+    expect i /auxadc@11001000 clocks "$infra 25"
+    expect i /auxadc@11001000 mediatek,cali-efuse-index 113
+    expect i /auxadc@11001000 mediatek,cali-en-bit 20
+    expect i /auxadc@11001000 mediatek,cali-ge-bit 10
+    expect i /auxadc@11001000 mediatek,cali-oe-bit 0
+    expect s /thermal-sensor6 thermal_rename charger_therm
+    while read -r index channel zone trip; do
+        sensor=/thermal-sensor$index
+        expect s "$sensor" compatible generic-adc-thermal
+        expect i "$sensor" io-channels "$adc $channel"
+        expect i "/thermal-zones/$zone" thermal-sensors "$(fdtget -t i "$tree" "$sensor" phandle)"
+        if [[ -n $trip ]]; then
+            expect i "/thermal-zones/$zone/trips/critical" temperature "$trip"
+        fi
+    done <<'THERMISTORS'
+1 0 mtktsAP 100000
+2 1 mtktsbtsmdpa 120000
+3 2 mtktsbtsnrpa 120000
+4 4 quiet_therm
+6 7 charger_therm
+7 6 wifi_therm
+8 8 flash_therm
+THERMISTORS
+    # 100 kOhm at 25 C, 22.224 kOhm at 60 C and 2.522 kOhm at 125 C.
+    fdtget -t i "$tree" /thermal-sensor1 temperature-lookup-table | awk '
+        NF % 2 { exit 1 }
+        {
+            for (i=1; i<NF; i+=2) {
+                if (i>1 && ($i <= $(i-2) || $(i+1) >= $(i-1))) exit 1
+                mv[$i] = $(i+1)
+            }
+            if (mv[25000] != 900 || mv[60000] != 327 || mv[125000] != 44) exit 1
+        }'
     expect s /mtu3_0@11201000 dr_mode peripheral
     expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
     expect s /i2c0@11e00000/i2c-bus/touchscreen@5d compatible goodix,gt9896

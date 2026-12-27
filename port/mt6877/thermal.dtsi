@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Keep io-channels from mt6877.dts (not the vendor channel name suffix).
+ * The Pissarro mt6853 Makefile branch does not use the LCD thermistor.
+ */
+&auxadc {
+	compatible = "mediatek,mt6877-auxadc";
+};
+
+&tboard_thermistor1 {
+#include "ncp15wf104.dtsi"
+};
+&tboard_thermistor2 {
+#include "ncp15wf104.dtsi"
+};
+&tboard_thermistor3 {
+#include "ncp15wf104.dtsi"
+};
+&tboard_thermistor4 {
+#include "ncp15wf104.dtsi"
+};
+&tboard_thermistor6 {
+#include "ncp15wf104.dtsi"
+};
+&tboard_thermistor7 {
+#include "ncp15wf104.dtsi"
+};
+&tboard_thermistor8 {
+#include "ncp15wf104.dtsi"
+};
+
+/ {
+	thermal-zones {
+		/* Only these first three zones have a default sysrst trip in 4.14. */
+		mtktsAP {
+			thermal-sensors = <&tboard_thermistor1>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical {
+					temperature = <100000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		mtktsbtsmdpa {
+			thermal-sensors = <&tboard_thermistor2>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical {
+					temperature = <120000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		mtktsbtsnrpa {
+			thermal-sensors = <&tboard_thermistor3>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical {
+					temperature = <120000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		quiet_therm {
+			thermal-sensors = <&tboard_thermistor4>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
+
+		charger_therm {
+			thermal-sensors = <&tboard_thermistor6>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
+
+		wifi_therm {
+			thermal-sensors = <&tboard_thermistor7>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
+
+		flash_therm {
+			thermal-sensors = <&tboard_thermistor8>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
+	};
+};

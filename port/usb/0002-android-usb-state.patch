@@ -1,0 +1,312 @@
+Subject: [PATCH] usb: configfs: export Android's USB_STATE and UDC none convention
+
+Use the Android Common 2b61eb911346e930d0453e4b405b52f6c17df1f1 ABI only on
+configfs gadgets. Tie notification lifetime and the ID to the gadget, not to
+individual UDC bindings. Derive the state from the selected configuration.
+
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -237,6 +237,17 @@
+ 	  appropriate symbolic links.
+ 	  For more information see Documentation/usb/gadget_configfs.rst.
+ 
++config ANDROID_USB_CONFIGFS_UEVENT
++	bool "Uevent notification of Gadget State"
++	depends on USB_CONFIGFS
++	help
++	  Enable uevent notifications to userspace when gadget state changes.
++	  The gadget can be in any of the following three states:
++	  "CONNECTED", "DISCONNECTED" or "CONFIGURED".
++	  Additionally, selecting this will create the android_usb class of
++	  devices, including a "state" attribute for the android_device which
++	  shows the gadget state.
++
+ config USB_CONFIGFS_SERIAL
+ 	bool "Generic serial bulk in/out"
+ 	depends on USB_CONFIGFS
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -2,7 +2,9 @@
+ #include <linux/configfs.h>
+ #include <linux/module.h>
+ #include <linux/slab.h>
+-#include <linux/device.h>
++#include <linux/device.h>
++#include <linux/idr.h>
++#include <linux/workqueue.h>
+ #include <linux/kstrtox.h>
+ #include <linux/nls.h>
+ #include <linux/usb/composite.h>
+@@ -34,7 +36,22 @@
+ 
+ static const struct usb_descriptor_header *otg_desc[2];
+ 
+-struct gadget_info {
++enum android_usb_state {
++	ANDROID_OFFLINE,
++	ANDROID_CONNECTED,
++	ANDROID_CONFIGURED,
++};
++
++struct android_usb {
++	struct device *dev;
++	struct work_struct work;
++	int id;
++	enum android_usb_state state;
++	enum android_usb_state reported;
++	bool disconnected;
++};
++
++struct gadget_info {
+ 	struct config_group group;
+ 	struct config_group functions_group;
+ 	struct config_group configs_group;
+@@ -58,10 +75,104 @@
+ 	char landing_page[WEBUSB_URL_RAW_MAX_LENGTH];
+ 
+ 	spinlock_t spinlock;
+-	bool unbind;
+-};
+-
+-static inline struct gadget_info *to_gadget_info(struct config_item *item)
++	bool unbind;
++	struct android_usb android;
++};
++
++static DEFINE_IDA(android_usb_ids);
++static const char * const android_states[] = {
++	[ANDROID_OFFLINE] = "DISCONNECTED",
++	[ANDROID_CONNECTED] = "CONNECTED",
++	[ANDROID_CONFIGURED] = "CONFIGURED",
++};
++
++static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct android_usb *usb = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%s\n", android_states[READ_ONCE(usb->state)]);
++}
++static DEVICE_ATTR_RO(state);
++
++static struct attribute *android_usb_attrs[] = {
++	&dev_attr_state.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(android_usb);
++
++static const struct class android_usb_class = {
++	.name = "android_usb",
++	.dev_groups = android_usb_groups,
++};
++
++static void android_notify(struct android_usb *usb, enum android_usb_state state)
++{
++	char value[32];
++	char *env[] = { value, NULL };
++
++	snprintf(value, sizeof(value), "USB_STATE=%s", android_states[state]);
++	if (kobject_uevent_env(&usb->dev->kobj, KOBJ_CHANGE, env))
++		dev_warn(usb->dev, "Could not send %s\n", value);
++}
++
++static void android_usb_work(struct work_struct *work)
++{
++	struct android_usb *usb = container_of(work, struct android_usb, work);
++	struct gadget_info *gi = container_of(usb, struct gadget_info, android);
++	enum android_usb_state old, state;
++	unsigned long flags;
++	bool detached;
++
++	spin_lock_irqsave(&gi->spinlock, flags);
++	old = usb->reported;
++	state = usb->state;
++	usb->reported = state;
++	detached = usb->disconnected;
++	usb->disconnected = false;
++	spin_unlock_irqrestore(&gi->spinlock, flags);
++
++	/* Preserve a detach and the first setup even if events coalesced. */
++	if (detached && old != ANDROID_OFFLINE) {
++		android_notify(usb, ANDROID_OFFLINE);
++		old = ANDROID_OFFLINE;
++	}
++	if (old == state)
++		return;
++	if (old == ANDROID_OFFLINE && state == ANDROID_CONFIGURED)
++		android_notify(usb, ANDROID_CONNECTED);
++	android_notify(usb, state);
++}
++
++static void android_usb_update(struct gadget_info *gi, enum android_usb_state state)
++{
++	struct android_usb *usb = &gi->android;
++
++	if (!IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT))
++		return;
++	lockdep_assert_held(&gi->spinlock);
++	if (usb->state == state)
++		return;
++	WRITE_ONCE(usb->state, state);
++	if (state == ANDROID_OFFLINE)
++		usb->disconnected = true;
++	schedule_work(&usb->work);
++}
++
++static int android_usb_create(struct android_usb *usb)
++{
++	INIT_WORK(&usb->work, android_usb_work);
++	usb->id = ida_alloc(&android_usb_ids, GFP_KERNEL);
++	if (usb->id < 0)
++		return usb->id;
++	usb->dev = device_create(&android_usb_class, NULL, 0, usb, "android%d", usb->id);
++	if (IS_ERR(usb->dev)) {
++		ida_free(&android_usb_ids, usb->id);
++		return PTR_ERR(usb->dev);
++	}
++	return 0;
++}
++
++static inline struct gadget_info *to_gadget_info(struct config_item *item)
+ {
+ 	return container_of(to_config_group(item), struct gadget_info, group);
+ }
+@@ -286,7 +397,7 @@
+ 
+ 	mutex_lock(&gi->lock);
+ 
+-	if (!strlen(name)) {
++	if (!*name || (IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT) && !strcmp(name, "none"))) {
+ 		ret = unregister_gadget(gi);
+ 		if (ret)
+ 			goto err;
+@@ -403,7 +514,12 @@
+ 
+ 	WARN_ON(!list_empty(&gi->cdev.configs));
+ 	WARN_ON(!list_empty(&gi->string_list));
+-	WARN_ON(!list_empty(&gi->available_func));
++	WARN_ON(!list_empty(&gi->available_func));
++	if (IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT)) {
++		flush_work(&gi->android.work);
++		device_unregister(gi->android.dev);
++		ida_free(&android_usb_ids, gi->android.id);
++	}
+ 	kfree(gi->composite.gadget_driver.function);
+ 	kfree(gi->composite.gadget_driver.driver.name);
+ 	kfree(gi);
+@@ -1839,7 +1955,8 @@
+ 	cdev = get_gadget_data(gadget);
+ 	gi = container_of(cdev, struct gadget_info, cdev);
+ 	spin_lock_irqsave(&gi->spinlock, flags);
+-	gi->unbind = 1;
++	gi->unbind = 1;
++	android_usb_update(gi, ANDROID_OFFLINE);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ 
+ 	kfree(otg_desc[0]);
+@@ -1875,7 +1992,9 @@
+ 		return 0;
+ 	}
+ 
+-	ret = composite_setup(gadget, ctrl);
++	ret = composite_setup(gadget, ctrl);
++	/* A failed SET_CONFIGURATION or configuration zero is not configured. */
++	android_usb_update(gi, cdev->config ? ANDROID_CONFIGURED : ANDROID_CONNECTED);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ 	return ret;
+ }
+@@ -1898,7 +2017,8 @@
+ 		return;
+ 	}
+ 
+-	composite_disconnect(gadget);
++	composite_disconnect(gadget);
++	android_usb_update(gi, ANDROID_OFFLINE);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ }
+ 
+@@ -1920,7 +2040,8 @@
+ 		return;
+ 	}
+ 
+-	composite_reset(gadget);
++	composite_reset(gadget);
++	android_usb_update(gi, ANDROID_OFFLINE);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ }
+ 
+@@ -1990,9 +2111,10 @@
+ 		struct config_group *group,
+ 		const char *name)
+ {
+-	struct gadget_info *gi;
+-
+-	gi = kzalloc_obj(*gi);
++	struct gadget_info *gi;
++	int ret = -ENOMEM;
++
++	gi = kzalloc_obj(*gi);
+ 	if (!gi)
+ 		return ERR_PTR(-ENOMEM);
+ 
+@@ -2047,13 +2169,20 @@
+ 	if (!gi->composite.gadget_driver.function)
+ 		goto out_free_driver_name;
+ 
+-	return &gi->group;
+-
+-out_free_driver_name:
+-	kfree(gi->composite.gadget_driver.driver.name);
+-err:
+-	kfree(gi);
+-	return ERR_PTR(-ENOMEM);
++	if (IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT)) {
++		ret = android_usb_create(&gi->android);
++		if (ret) {
++			kfree(gi->composite.gadget_driver.function);
++			goto out_free_driver_name;
++		}
++	}
++	return &gi->group;
++
++out_free_driver_name:
++	kfree(gi->composite.gadget_driver.driver.name);
++err:
++	kfree(gi);
++	return ERR_PTR(ret);
+ }
+ 
+ static void gadgets_drop(struct config_group *group, struct config_item *item)
+@@ -2097,14 +2226,25 @@
+ 
+ 	config_group_init(&gadget_subsys.su_group);
+ 
+-	ret = configfs_register_subsystem(&gadget_subsys);
+-	return ret;
+-}
+-module_init(gadget_cfs_init);
+-
+-static void __exit gadget_cfs_exit(void)
+-{
+-	configfs_unregister_subsystem(&gadget_subsys);
++	if (IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT)) {
++		ret = class_register(&android_usb_class);
++		if (ret)
++			return ret;
++	}
++	ret = configfs_register_subsystem(&gadget_subsys);
++	if (ret && IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT))
++		class_unregister(&android_usb_class);
++	return ret;
++}
++module_init(gadget_cfs_init);
++
++static void __exit gadget_cfs_exit(void)
++{
++	configfs_unregister_subsystem(&gadget_subsys);
++	if (IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT)) {
++		class_unregister(&android_usb_class);
++		ida_destroy(&android_usb_ids);
++	}
+ }
+ module_exit(gadget_cfs_exit);
+ 

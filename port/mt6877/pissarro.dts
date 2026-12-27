@@ -170,6 +170,7 @@
 	status = "okay";
 };
 
+#include "thermal.dtsi"
 #include "graphics.dtsi"
 #include "../touch/touch.dtsi"
 #include "../display/display.dtsi"

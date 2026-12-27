@@ -1,0 +1,174 @@
+Subject: [PATCH] iio: adc: use MT6877 channel strobes and LK conversion trim
+
+Based on Rely 1b4fa2be drivers/iio/adc/mt6577_auxadc.c and
+ drivers/misc/mediatek/devinfo/devinfo.c. Keep the upstream processed
+unit (mV), not the 4.14 private processed-as-counts convention.
+
+--- a/drivers/iio/adc/mt6577_auxadc.c
++++ b/drivers/iio/adc/mt6577_auxadc.c
+@@ -9,15 +9,18 @@
+ #include <linux/err.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+-#include <linux/platform_device.h>
+-#include <linux/property.h>
+-#include <linux/iopoll.h>
+-#include <linux/io.h>
+-#include <linux/iio/iio.h>
+-
+-/* Register definitions */
+-#define MT6577_AUXADC_CON0                    0x00
+-#define MT6577_AUXADC_CON1                    0x04
++#include <linux/platform_device.h>
++#include <linux/property.h>
++#include <linux/of.h>
++#include <linux/iopoll.h>
++#include <linux/io.h>
++#include <linux/iio/iio.h>
++
++/* Register definitions */
++#define MT6577_AUXADC_CON0                    0x00
++#define MT6577_AUXADC_CON1                    0x04
++#define MT6877_AUXADC_CON1_SET                0x08
++#define MT6877_AUXADC_CON1_CLR                0x0c
+ #define MT6577_AUXADC_CON2                    0x10
+ #define MT6577_AUXADC_STA                     BIT(0)
+ 
+@@ -36,16 +39,22 @@
+ struct mtk_auxadc_compatible {
+ 	bool sample_data_cali;
+ 	bool check_global_idle;
+-};
+-
+-struct mt6577_auxadc_device {
+-	void __iomem *reg_base;
+-	struct clk *adc_clk;
+-	struct mutex lock;
+-	const struct mtk_auxadc_compatible *dev_comp;
+-};
+-
+-static const struct mtk_auxadc_compatible mt8186_compat = {
++};
++
++struct mt6577_auxadc_device {
++	void __iomem *reg_base;
++	struct clk *adc_clk;
++	struct mutex lock;
++	int gain_error;
++	int offset_error;
++	const struct mtk_auxadc_compatible *dev_comp;
++};
++
++static const struct mtk_auxadc_compatible mt6877_compat = {
++	.check_global_idle = false,
++};
++
++static const struct mtk_auxadc_compatible mt8186_compat = {
+ 	.sample_data_cali = false,
+ 	.check_global_idle = false,
+ };
+@@ -106,7 +115,34 @@
+ 	writel(val, reg);
+ }
+ 
+-static int mt6577_auxadc_read(struct iio_dev *indio_dev,
++/* LK's atag,devinfo is an LE word count followed by that many LE
++ * words, not an array of big-endian DT cells. Only consume the ADC trim.
++ */
++static int mt6877_auxadc_load_trim(struct device *dev, struct mt6577_auxadc_device *adc)
++{
++	const __le32 *tag;
++	u32 index, count, trim;
++	int bytes;
++
++	if (device_property_read_u32(dev, "mediatek,cali-efuse-index", &index))
++		return -EINVAL;
++	tag = of_get_property(of_chosen, "atag,devinfo", &bytes);
++	if (!tag || bytes < sizeof(*tag))
++		return -ENODATA;
++	count = le32_to_cpu(tag[0]);
++	if (count > bytes / sizeof(*tag) - 1 || index >= count)
++		return -EINVAL;
++	trim = le32_to_cpu(tag[1 + index]);
++	if (trim == U32_MAX)
++		return -ENODATA;
++	if (trim & BIT(20)) {
++		adc->gain_error = (int)((trim >> 10) & 0x3ff) - 512;
++		adc->offset_error = (int)(trim & 0x3ff) - 512;
++	}
++	return 0;
++}
++
++static int mt6577_auxadc_read(struct iio_dev *indio_dev,
+ 			      struct iio_chan_spec const *chan)
+ {
+ 	u32 val;
+@@ -119,8 +155,11 @@
+ 
+ 	mutex_lock(&adc_dev->lock);
+ 
+-	mt6577_auxadc_mod_reg(adc_dev->reg_base + MT6577_AUXADC_CON1,
+-			      0, 1 << chan->channel);
++	if (adc_dev->dev_comp == &mt6877_compat)
++		writel(BIT(chan->channel), adc_dev->reg_base + MT6877_AUXADC_CON1_CLR);
++	else
++		mt6577_auxadc_mod_reg(adc_dev->reg_base + MT6577_AUXADC_CON1,
++				      0, 1 << chan->channel);
+ 
+ 	/* read channel and make sure old ready bit == 0 */
+ 	ret = readl_poll_timeout(reg_channel, val,
+@@ -135,8 +174,11 @@
+ 	}
+ 
+ 	/* set bit to trigger sample */
+-	mt6577_auxadc_mod_reg(adc_dev->reg_base + MT6577_AUXADC_CON1,
+-			      1 << chan->channel, 0);
++	if (adc_dev->dev_comp == &mt6877_compat)
++		writel(BIT(chan->channel), adc_dev->reg_base + MT6877_AUXADC_CON1_SET);
++	else
++		mt6577_auxadc_mod_reg(adc_dev->reg_base + MT6577_AUXADC_CON1,
++				      1 << chan->channel, 0);
+ 
+ 	/* we must delay here for hardware sample channel data */
+ 	udelay(MT6577_AUXADC_SAMPLE_READY_US);
+@@ -197,8 +239,14 @@
+ 				chan->channel);
+ 			return *val;
+ 		}
+-		if (adc_dev->dev_comp->sample_data_cali)
+-			*val = mt_auxadc_get_cali_data(*val, true);
++		if (adc_dev->dev_comp == &mt6877_compat) {
++			int corrected = (*val - adc_dev->offset_error) * AUXADC_PRECISE;
++
++			corrected /= AUXADC_PRECISE + adc_dev->gain_error;
++			*val = clamp(corrected, 0, MT6577_AUXADC_DAT_MASK);
++		} else if (adc_dev->dev_comp->sample_data_cali) {
++			*val = mt_auxadc_get_cali_data(*val, true);
++		}
+ 
+ 		/* Convert adc raw data to voltage: 0 - 1500 mV */
+ 		*val = *val * VOLTAGE_FULL_RANGE / AUXADC_PRECISE;
+@@ -285,7 +333,12 @@
+ 	if (!adc_clk_rate)
+ 		return dev_err_probe(&pdev->dev, -EINVAL, "null clock rate\n");
+ 
+-	adc_dev->dev_comp = device_get_match_data(&pdev->dev);
++	adc_dev->dev_comp = device_get_match_data(&pdev->dev);
++	if (adc_dev->dev_comp == &mt6877_compat) {
++		ret = mt6877_auxadc_load_trim(&pdev->dev, adc_dev);
++		if (ret)
++			return dev_err_probe(&pdev->dev, ret, "invalid LK AUXADC calibration\n");
++	}
+ 
+ 	mutex_init(&adc_dev->lock);
+ 
+@@ -309,7 +362,8 @@
+ 				mt6577_auxadc_suspend,
+ 				mt6577_auxadc_resume);
+ 
+-static const struct of_device_id mt6577_auxadc_of_match[] = {
++static const struct of_device_id mt6577_auxadc_of_match[] = {
++	{ .compatible = "mediatek,mt6877-auxadc", .data = &mt6877_compat },
+ 	{ .compatible = "mediatek,mt2701-auxadc", .data = &mt8173_compat },
+ 	{ .compatible = "mediatek,mt2712-auxadc", .data = &mt8173_compat },
+ 	{ .compatible = "mediatek,mt7622-auxadc", .data = &mt8173_compat },
