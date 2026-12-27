@@ -99,7 +99,11 @@ def prepare(root):
 
     # A separate GPT disk, not an image for the handset. Only metadata is writable
     # during Android first stage, and all guest writes go to nbdkit's COW layer.
-    layout = {p + "_a": sizes[p] for p in PHYSICAL}
+    # libavb reads AVB_VBMETA_MAX_SIZE (64 KiB) from each standalone
+    # vbmeta block device. The OTA only writes the first 4 KiB. Leave the
+    # rest zero-filled; never extend boot, whose AVB footer is end-relative.
+    layout = {p + "_a": max(sizes[p], 65536) if p.startswith("vbmeta") else sizes[p]
+              for p in PHYSICAL}
     layout.update(metadata=32 * MIB, super=total)
     table = "label: gpt\nunit: sectors\n\n"
     start = MIB

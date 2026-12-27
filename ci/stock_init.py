@@ -22,7 +22,6 @@ def boot(root, uri=None):
     if uri:
         cmd += ["-drive", f"file={uri},format=raw,if=none,id=stock",
                 "-device", "virtio-blk-device,bus=virtio-mmio-bus.0,drive=stock"]
-        args += " tp_printk trace_event=signal:signal_deliver,sched:sched_process_exec"
         args += " androidboot.boot_devices=a000000.virtio_mmio androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
     else:
         args += " androidboot.boot_devices=bootdevice"
