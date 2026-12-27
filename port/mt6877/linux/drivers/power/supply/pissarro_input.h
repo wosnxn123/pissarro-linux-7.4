@@ -2,9 +2,11 @@
 /* Included by mt6360_charger.c. The board has multiple charge paths.
  * Observe the PMIC only; leave charge limits, BC1.2, VBUS and PD to firmware.
  */
+#include <linux/extcon-provider.h>
 #include "pissarro_bc12.h"
 
 struct pissarro_inputs {
+	struct extcon_dev *cable;
 	struct power_supply *charger;
 	struct power_supply *ac;
 	struct power_supply *usb;
@@ -92,10 +94,34 @@ static const struct power_supply_desc pissarro_usb = {
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) | BIT(POWER_SUPPLY_USB_TYPE_DCP),
 };
 
+/* Sample both registers again on each edge. No data connection on a read
+ * failure, BC1.2 detection in progress, dedicated charger or absent VBUS.
+ */
+static void pissarro_sync_cable(struct pissarro_inputs *in)
+{
+	struct mt6360_chg_info *mci = power_supply_get_drvdata(in->usb);
+	unsigned int status;
+	bool present, data = false;
+	int ret;
+
+	guard(mutex)(&mci->chgdet_lock);
+	ret = mt6360_get_chrdet_ext_stat(mci, &present);
+	if (!ret && present) {
+		ret = regmap_read(mci->regmap, MT6360_PMU_USB_STATUS1, &status);
+		if (!ret)
+			data = pissarro_data_cable(pissarro_source_type(present, status));
+	}
+	if (ret)
+		dev_err_ratelimited(mci->dev, "Cannot read USB cable state: %d\n", ret);
+	if (extcon_get_state(in->cable, EXTCON_USB) != data)
+		extcon_set_state_sync(in->cable, EXTCON_USB, data);
+}
+
 static irqreturn_t pissarro_input_irq(int irq, void *data)
 {
 	struct pissarro_inputs *in = data;
 
+	pissarro_sync_cable(in);
 	power_supply_changed(in->charger);
 	power_supply_changed(in->ac);
 	power_supply_changed(in->usb);
@@ -105,6 +131,7 @@ static irqreturn_t pissarro_input_irq(int irq, void *data)
 static int pissarro_monitor_probe(struct platform_device *pdev, struct mt6360_chg_info *mci)
 {
 	static char *consumers[] = { "battery" };
+	static const unsigned int cables[] = { EXTCON_USB, EXTCON_NONE };
 	static const char * const events[] = {
 		"chrdet_ext_evt", "attach_i", "pwr_rdy_evt", "chg_rechgi", "chg_termi",
 	};
@@ -128,6 +155,13 @@ static int pissarro_monitor_probe(struct platform_device *pdev, struct mt6360_ch
 	if (IS_ERR(in->charger))
 		return PTR_ERR(in->charger);
 
+	in->cable = devm_extcon_dev_allocate(dev, cables);
+	if (IS_ERR(in->cable))
+		return PTR_ERR(in->cable);
+	ret = devm_extcon_dev_register(dev, in->cable);
+	if (ret)
+		return ret;
+
 	for (i = 0; i < ARRAY_SIZE(events); i++) {
 		irq = platform_get_irq_byname(pdev, events[i]);
 		if (irq < 0)
@@ -137,5 +171,6 @@ static int pissarro_monitor_probe(struct platform_device *pdev, struct mt6360_ch
 		if (ret)
 			return ret;
 	}
+	pissarro_sync_cable(in);
 	return 0;
 }

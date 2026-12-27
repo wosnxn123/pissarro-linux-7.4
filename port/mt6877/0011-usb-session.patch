@@ -1,0 +1,279 @@
+Subject: [PATCH] phy: mediatek: gate MT6877 peripheral sessions on PMIC detection
+
+Rely's phy-mtk-mt6877.c selects the external DTM1 session signals.
+Use the MT6360 cable detector rather than a constant session. Never
+source VBUS or select host mode. Suspend and detach clear the session;
+recheck the external state before reconnecting on resume.
+
+--- a/drivers/phy/mediatek/phy-mtk-tphy.c
++++ b/drivers/phy/mediatek/phy-mtk-tphy.c
+@@ -19,7 +19,8 @@
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+ 
+-#include "phy-mtk-io.h"
++#include "phy-mtk-io.h"
++#include "phy-mt6877-session.h"
+ 
+ /* version V1 sub-banks offset base address */
+ /* banks shared by multiple phys */
+@@ -332,7 +333,8 @@
+ 	int intr;
+ 	int discth;
+ 	int pre_emphasis;
+-	bool bc12_en;
++	bool bc12_en;
++	bool external_vbus;
+ 	bool type_force_mode;
+ };
+ 
+@@ -864,7 +866,36 @@
+ 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
+ }
+ 
+-static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
++/* On MT6877 the PMIC, not the PHY's comparator, senses cable voltage.
++ * DTM1 controls the internal session signals only, never VBUS sourcing.
++ * The PHY core serializes these callbacks against power transitions.
++ */
++static void mt6877_session(struct mtk_phy_instance *instance, bool attached)
++{
++	void __iomem *reg = instance->u2_banks.com + U3P_U2PHYDTM1;
++
++	writel(mt6877_dtm1_session(readl(reg), attached), reg);
++}
++
++static int mtk_phy_connect(struct phy *phy, int port)
++{
++	struct mtk_phy_instance *instance = phy_get_drvdata(phy);
++
++	if (instance->external_vbus && phy->power_count)
++		mt6877_session(instance, true);
++	return 0;
++}
++
++static int mtk_phy_disconnect(struct phy *phy, int port)
++{
++	struct mtk_phy_instance *instance = phy_get_drvdata(phy);
++
++	if (instance->external_vbus && phy->power_count)
++		mt6877_session(instance, false);
++	return 0;
++}
++
++static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
+ 	struct mtk_phy_instance *instance)
+ {
+ 	struct u2phy_banks *u2_banks = &instance->u2_banks;
+@@ -871,7 +902,15 @@
+ 	void __iomem *com = u2_banks->com;
+ 	u32 index = instance->index;
+ 
+-	/* OTG Enable */
++	if (instance->external_vbus) {
++		mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
++		mt6877_session(instance, false);
++		/* Rely phy-mtk-mt6877.c: settle before allowing a session. */
++		usleep_range(800, 1000);
++		return;
++	}
++
++	/* OTG Enable */
+ 	mtk_phy_set_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
+ 
+ 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+@@ -893,7 +932,12 @@
+ 	void __iomem *com = u2_banks->com;
+ 	u32 index = instance->index;
+ 
+-	/* OTG Disable */
++	if (instance->external_vbus) {
++		mt6877_session(instance, false);
++		return;
++	}
++
++	/* OTG Disable */
+ 	mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
+ 
+ 	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+@@ -1132,7 +1176,8 @@
+ 	if (instance->type != PHY_TYPE_USB2)
+ 		return;
+ 
+-	instance->bc12_en = device_property_read_bool(dev, "mediatek,bc12");
++	instance->external_vbus = device_property_read_bool(dev, "mediatek,external-vbus");
++	instance->bc12_en = device_property_read_bool(dev, "mediatek,bc12");
+ 	device_property_read_u32(dev, "mediatek,eye-src",
+ 				 &instance->eye_src);
+ 	device_property_read_u32(dev, "mediatek,eye-vrt",
+@@ -1514,7 +1559,9 @@
+ 	.exit		= mtk_phy_exit,
+ 	.power_on	= mtk_phy_power_on,
+ 	.power_off	= mtk_phy_power_off,
+-	.set_mode	= mtk_phy_set_mode,
++	.set_mode	= mtk_phy_set_mode,
++	.connect	= mtk_phy_connect,
++	.disconnect	= mtk_phy_disconnect,
+ 	.owner		= THIS_MODULE,
+ };
+ 
+--- a/drivers/usb/mtu3/mtu3.h
++++ b/drivers/usb/mtu3/mtu3.h
+@@ -260,7 +260,9 @@
+ 	struct clk_bulk_data clks[BULK_CLKS_CNT];
+ 	/* otg */
+ 	struct otg_switch_mtk otg_switch;
+-	enum usb_dr_mode dr_mode;
++	enum usb_dr_mode dr_mode;
++	struct extcon_dev *vbus_extcon;
++	struct notifier_block vbus_nb;
+ 	bool is_host;
+ 	int u2_ports;
+ 	int u3_ports;
+--- a/drivers/usb/mtu3/mtu3_plat.c
++++ b/drivers/usb/mtu3/mtu3_plat.c
+@@ -273,8 +273,18 @@
+ 
+ 	of_property_read_u32(node, "mediatek,u3p-dis-msk", &ssusb->u3p_dis_msk);
+ 
+-	if (ssusb->dr_mode == USB_DR_MODE_PERIPHERAL)
+-		goto out;
++	if (ssusb->dr_mode == USB_DR_MODE_PERIPHERAL) {
++		if (of_device_is_compatible(node, "mediatek,mt6877-mtu3") &&
++		    of_property_present(node, "extcon")) {
++			if (ssusb->num_phys != 1)
++				return -EINVAL;
++			ssusb->vbus_extcon = extcon_get_edev_by_phandle(dev, 0);
++			if (IS_ERR(ssusb->vbus_extcon))
++				return dev_err_probe(dev, PTR_ERR(ssusb->vbus_extcon),
++						     "Cannot get USB VBUS detector\n");
++		}
++		goto out;
++	}
+ 
+ 	/* if host role is supported */
+ 	ret = ssusb_wakeup_of_property_parse(ssusb, node);
+--- a/drivers/usb/mtu3/mtu3_gadget.c
++++ b/drivers/usb/mtu3/mtu3_gadget.c
+@@ -486,7 +486,19 @@
+ 	return 0;
+ }
+ 
+-static int mtu3_gadget_pullup(struct usb_gadget *gadget, int is_on)
++static int mtu3_vbus_event(struct notifier_block *nb, unsigned long event, void *ptr)
++{
++	struct ssusb_mtk *ssusb = container_of(nb, struct ssusb_mtk, vbus_nb);
++
++	/* UDC defers pullup to process context. Re-sample rather than using
++	 * a stale snapshot if the PMIC changed during initial registration.
++	 */
++	usb_udc_vbus_handler(&ssusb->u3d->g,
++			     extcon_get_state(ssusb->vbus_extcon, EXTCON_USB) > 0);
++	return NOTIFY_OK;
++}
++
++static int mtu3_gadget_pullup(struct usb_gadget *gadget, int is_on)
+ {
+ 	struct mtu3 *mtu = gadget_to_mtu3(gadget);
+ 	unsigned long flags;
+@@ -496,7 +508,17 @@
+ 
+ 	pm_runtime_get_sync(mtu->dev);
+ 
+-	/* we'd rather not pullup unless the device is active. */
++	if (mtu->ssusb->vbus_extcon) {
++		struct phy *phy = mtu->ssusb->phys[0];
++
++		is_on = is_on && extcon_get_state(mtu->ssusb->vbus_extcon, EXTCON_USB) > 0;
++		if (is_on)
++			phy_notify_connect(phy, 0);
++		else
++			phy_notify_disconnect(phy, 0);
++	}
++
++	/* we'd rather not pullup unless the device is active. */
+ 	spin_lock_irqsave(&mtu->lock, flags);
+ 
+ 	is_on = !!is_on;
+@@ -526,8 +548,11 @@
+ 		return -EBUSY;
+ 	}
+ 
+-	dev_dbg(mtu->dev, "bind driver %s\n", driver->function);
+-	pm_runtime_get_sync(mtu->dev);
++	dev_dbg(mtu->dev, "bind driver %s\n", driver->function);
++	pm_runtime_get_sync(mtu->dev);
++	/* usb_add_gadget() assumes VBUS present until told otherwise. */
++	if (mtu->ssusb->vbus_extcon)
++		mtu3_vbus_event(&mtu->ssusb->vbus_nb, 0, NULL);
+ 
+ 	spin_lock_irqsave(&mtu->lock, flags);
+ 
+@@ -707,7 +732,10 @@
+ 
+ int mtu3_gadget_setup(struct mtu3 *mtu)
+ {
+-	mtu->g.ops = &mtu3_gadget_ops;
++	struct ssusb_mtk *ssusb = mtu->ssusb;
++	int ret;
++
++	mtu->g.ops = &mtu3_gadget_ops;
+ 	mtu->g.max_speed = mtu->max_speed;
+ 	mtu->g.speed = USB_SPEED_UNKNOWN;
+ 	mtu->g.sg_supported = 0;
+@@ -718,12 +746,27 @@
+ 
+ 	mtu3_gadget_init_eps(mtu);
+ 
+-	return usb_add_gadget_udc(mtu->dev, &mtu->g);
+-}
+-
+-void mtu3_gadget_cleanup(struct mtu3 *mtu)
+-{
+-	usb_del_gadget_udc(&mtu->g);
++	ret = usb_add_gadget_udc(mtu->dev, &mtu->g);
++	if (ret || !ssusb->vbus_extcon)
++		return ret;
++
++	ssusb->vbus_nb.notifier_call = mtu3_vbus_event;
++	ret = extcon_register_notifier(ssusb->vbus_extcon, EXTCON_USB, &ssusb->vbus_nb);
++	if (ret) {
++		usb_del_gadget_udc(&mtu->g);
++		return ret;
++	}
++	mtu3_vbus_event(&ssusb->vbus_nb, 0, NULL);
++	return 0;
++}
++
++void mtu3_gadget_cleanup(struct mtu3 *mtu)
++{
++	struct ssusb_mtk *ssusb = mtu->ssusb;
++
++	if (ssusb->vbus_extcon)
++		extcon_unregister_notifier(ssusb->vbus_extcon, EXTCON_USB, &ssusb->vbus_nb);
++	usb_del_gadget_udc(&mtu->g);
+ }
+ 
+ void mtu3_gadget_resume(struct mtu3 *mtu)
+--- a/drivers/usb/mtu3/mtu3_core.c
++++ b/drivers/usb/mtu3/mtu3_core.c
+@@ -1055,7 +1055,18 @@
+ 	if (!mtu->gadget_driver)
+ 		return 0;
+ 
+-	mtu3_dev_resume(mtu);
++	mtu3_dev_resume(mtu);
++
++	if (ssusb->vbus_extcon) {
++		bool present = extcon_get_state(ssusb->vbus_extcon, EXTCON_USB) > 0;
++
++		/* T-PHY always powers up with the previous session cleared. */
++		if (present && mtu->softconnect)
++			phy_notify_connect(ssusb->phys[0], 0);
++		usb_udc_vbus_handler(&mtu->g, present);
++		if (!present)
++			return 0;
++	}
+ 
+ 	/* Restore soft connect for system resume */
+ 	if (mtu->softconnect && !PMSG_IS_AUTO(msg))

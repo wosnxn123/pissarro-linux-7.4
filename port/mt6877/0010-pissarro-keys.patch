@@ -1,0 +1,179 @@
+Subject: [PATCH] input: preserve Pissarro's MT6359P reset and keypad wiring
+
+Use Rely's MT6877 hal_kpd.c and MT6359P STRUP_CON12 field layout.
+Do not write the non-P TOP_RST_MISC masks or lose normal key input if
+the firmware refuses the long-press setting. Ignore unconnected rows
+and columns outside the wired matrix, and select the requested scanner
+mode even when LK left double-key scanning enabled.
+
+--- a/include/linux/mfd/mt6359p/registers.h
++++ b/include/linux/mfd/mt6359p/registers.h
+@@ -11,7 +11,12 @@
+ /* PMIC Registers */
+ #define MT6359P_HWCID                         0x8
+ #define MT6359P_TOP_TRAP                      0x50
+-#define MT6359P_TOP_TMA_KEY                   0x3a8
++#define MT6359P_TOP_TMA_KEY                   0x3a8
++#define MT6359P_STRUP_CON12                   0xa12
++#define MT6359P_PWRKEY_KEY_MODE               BIT(12)
++#define MT6359P_PWRKEY_RST_EN                 BIT(13)
++#define MT6359P_PWRKEY_RST_TD                 GENMASK(15, 14)
++#define MT6359P_CPSWKEY                       0xa3a
+ #define MT6359P_BUCK_VCORE_ELR_NUM            0x152a
+ #define MT6359P_BUCK_VCORE_ELR0               0x152c
+ #define MT6359P_BUCK_VGPU11_SSHUB_CON0        0x15aa
+--- a/drivers/input/keyboard/mtk-pmic-keys.c
++++ b/drivers/input/keyboard/mtk-pmic-keys.c
+@@ -5,7 +5,8 @@
+  * Author: Chen Zhong <chen.zhong@mediatek.com>
+  */
+ 
+-#include <linux/input.h>
++#include <linux/bitfield.h>
++#include <linux/input.h>
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>
+ #include <linux/mfd/mt6323/registers.h>
+@@ -12,7 +13,8 @@
+ #include <linux/mfd/mt6331/registers.h>
+ #include <linux/mfd/mt6357/registers.h>
+ #include <linux/mfd/mt6358/registers.h>
+-#include <linux/mfd/mt6359/registers.h>
++#include <linux/mfd/mt6359/registers.h>
++#include <linux/mfd/mt6359p/registers.h>
+ #include <linux/mfd/mt6397/core.h>
+ #include <linux/mfd/mt6397/registers.h>
+ #include <linux/module.h>
+@@ -156,7 +158,66 @@
+ 	LP_TWOKEY,
+ };
+ 
+-static void mtk_pmic_keys_lp_reset_setup(struct mtk_pmic_keys *keys,
++/* MT6359P has the long-press fields in STRUP_CON12, not TOP_RST_MISC.
++ * Never touch the watchdog or the independent smart reset configuration.
++ */
++static int mt6359p_keys_lp_reset_setup(struct mtk_pmic_keys *keys)
++{
++	struct device_node *np = keys->dev->of_node;
++	unsigned int mode, seconds, value, mask, current_val, id;
++	int ret, lock_ret;
++
++	ret = regmap_read(keys->regmap, MT6359P_HWCID, &id);
++	if (ret)
++		return ret;
++	if (id < MT6359P_CHIP_VER || (id >> 8) != MT6359_CHIP_ID)
++		return -ENODEV;
++
++	/* No request: retain the preloader's policy. */
++	if (!of_property_present(np, "mediatek,long-press-mode"))
++		return 0;
++	ret = of_property_read_u32(np, "mediatek,long-press-mode", &mode);
++	if (ret || mode > LP_TWOKEY)
++		return -EINVAL;
++
++	mask = MT6359P_PWRKEY_RST_EN;
++	value = 0;
++	if (mode != LP_DISABLE) {
++		ret = of_property_read_u32(np, "power-off-time-sec", &seconds);
++		if (ret)
++			return ret;
++		switch (seconds) {
++		case 8:  value = 0; break;
++		case 11: value = 1; break;
++		case 14: value = 2; break;
++		case 5:  value = 3; break;
++		default: return -EINVAL;
++		}
++		value = FIELD_PREP(MT6359P_PWRKEY_RST_TD, value) | MT6359P_PWRKEY_RST_EN;
++		if (mode == LP_TWOKEY)
++			value |= MT6359P_PWRKEY_KEY_MODE;
++		mask |= MT6359P_PWRKEY_RST_TD | MT6359P_PWRKEY_KEY_MODE;
++	}
++
++	ret = regmap_read(keys->regmap, MT6359P_STRUP_CON12, &current_val);
++	if (ret || (current_val & mask) == value)
++		return ret;
++
++	ret = regmap_write(keys->regmap, MT6359P_CPSWKEY, 0x4729);
++	if (!ret)
++		ret = regmap_update_bits(keys->regmap, MT6359P_STRUP_CON12, mask, value);
++	lock_ret = regmap_write(keys->regmap, MT6359P_CPSWKEY, 0);
++	if (lock_ret)
++		return lock_ret;
++	if (ret)
++		return ret;
++	ret = regmap_read(keys->regmap, MT6359P_STRUP_CON12, &current_val);
++	if (ret)
++		return ret;
++	return (current_val & mask) == value ? 0 : -EIO;
++}
++
++static void mtk_pmic_keys_lp_reset_setup(struct mtk_pmic_keys *keys,
+ 					 const struct mtk_pmic_regs *regs)
+ {
+ 	const struct mtk_pmic_keys_regs *kregs_home, *kregs_pwr;
+@@ -207,7 +268,10 @@
+ 	struct mtk_pmic_keys_info *info = data;
+ 	u32 key_deb, pressed;
+ 
+-	regmap_read(info->keys->regmap, info->regs->deb_reg, &key_deb);
++	if (regmap_read(info->keys->regmap, info->regs->deb_reg, &key_deb)) {
++		dev_err_ratelimited(info->keys->dev, "Failed to read key state\n");
++		return IRQ_HANDLED;
++	}
+ 
+ 	key_deb &= info->regs->deb_mask;
+ 
+@@ -405,7 +469,13 @@
+ 		return error;
+ 	}
+ 
+-	mtk_pmic_keys_lp_reset_setup(keys, mtk_pmic_regs);
++	if (of_device_is_compatible(node, "mediatek,mt6359p-keys")) {
++		error = mt6359p_keys_lp_reset_setup(keys);
++		if (error)
++			dev_err(&pdev->dev, "Cannot configure long-press reset: %d\n", error);
++	} else {
++		mtk_pmic_keys_lp_reset_setup(keys, mtk_pmic_regs);
++	}
+ 
+ 	platform_set_drvdata(pdev, keys);
+ 
+--- a/drivers/input/keyboard/mt6779-keypad.c
++++ b/drivers/input/keyboard/mt6779-keypad.c
+@@ -57,8 +57,9 @@
+ 	unsigned int row_shift = get_count_order(keypad->n_cols);
+ 	bool pressed;
+ 
+-	regmap_bulk_read(keypad->regmap, MTK_KPD_MEM,
+-			 new_state, MTK_KPD_NUM_MEMS);
++	if (regmap_bulk_read(keypad->regmap, MTK_KPD_MEM,
++			     new_state, MTK_KPD_NUM_MEMS))
++		return IRQ_HANDLED;
+ 
+ 	bitmap_xor(change, new_state, keypad->keymap_state, MTK_KPD_NUM_BITS);
+ 
+@@ -71,7 +72,9 @@
+ 			continue;
+ 
+ 		key = bit_nr / 32 * 16 + bit_nr % 32;
+-		keypad->calc_row_col(key, &row, &col);
++		keypad->calc_row_col(key, &row, &col);
++		if (row >= keypad->n_rows || col >= keypad->n_cols)
++			continue;
+ 
+ 		scancode = MATRIX_SCAN_CODE(row, col, row_shift);
+ 		/* 1: not pressed, 0: pressed */
+@@ -202,10 +205,8 @@
+ 	regmap_write(keypad->regmap, MTK_KPD_DEBOUNCE,
+ 		     (debounce * (1 << 5)) & MTK_KPD_DEBOUNCE_MASK);
+ 
+-	if (keys_per_group == 2)
+-		regmap_update_bits(keypad->regmap, MTK_KPD_SEL,
+-				   MTK_KPD_SEL_DOUBLE_KP_MODE,
+-				   MTK_KPD_SEL_DOUBLE_KP_MODE);
++	regmap_update_bits(keypad->regmap, MTK_KPD_SEL, MTK_KPD_SEL_DOUBLE_KP_MODE,
++			   keys_per_group == 2 ? MTK_KPD_SEL_DOUBLE_KP_MODE : 0);
+ 
+ 	regmap_update_bits(keypad->regmap, MTK_KPD_SEL, MTK_KPD_SEL_ROW,
+ 			   MTK_KPD_SEL_ROWMASK(keypad->n_rows));

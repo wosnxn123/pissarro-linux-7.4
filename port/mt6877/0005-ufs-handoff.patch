@@ -14,39 +14,28 @@ adding the crypto and UniPro resets on controller enable timeout (see
 ufshcd.c). Leave the device reset, DMA capability check and inline
 crypto implementation to the upstream stack.
 
-Android expects a platform device named bootdevice. Supply that name
-before registration for this board and address only, rather than
-renaming a registered device and invalidating existing name pointers.
+Xiaomi init expects a platform device named bootdevice. Use the root
+storage controller selected by the bootdevice alias. Set its name before
+registration rather than renaming a live device and invalidating pointers.
 
 --- a/drivers/of/platform.c
 +++ b/drivers/of/platform.c
-@@ -498,8 +498,15 @@
- 	{}
- };
- 
-+/* Stock Android uses /dev/block/platform/bootdevice/by-name on pissarro. */
-+static const struct of_dev_auxdata pissarro_auxdata[] __initconst = {
-+	OF_DEV_AUXDATA("mediatek,mt6877-ufshci", 0x11270000, "bootdevice", NULL),
-+	{}
-+};
-+
- static int __init of_platform_default_populate_init(void)
- {
-+	const struct of_dev_auxdata *lookup = NULL;
- 	struct device_node *node, *reserved;
- 
- 	device_links_supplier_sync_state_pause();
-@@ -596,7 +603,9 @@
+@@ -595,6 +595,15 @@
+ 			of_node_put(node);
  		}
  
++		/* Xiaomi's init.project.rc uses /dev/block/platform/bootdevice.
++		 * Only an explicitly aliased, top-level controller gets this
++		 * name. OF_POPULATED prevents a second device in the walk below.
++		 */
++		node = of_find_node_by_path("bootdevice");
++		if (node && node->parent == of_root)
++			of_platform_device_create(node, "bootdevice", NULL);
++		of_node_put(node);
++
  		/* Populate everything else. */
--		of_platform_default_populate(NULL, NULL, NULL);
-+		if (of_machine_is_compatible("xiaomi,pissarro"))
-+			lookup = pissarro_auxdata;
-+		of_platform_default_populate(NULL, lookup, NULL);
+ 		of_platform_default_populate(NULL, NULL, NULL);
  	}
- 
- 	return 0;
 --- a/drivers/ufs/host/ufs-mediatek.h
 +++ b/drivers/ufs/host/ufs-mediatek.h
 @@ -184,6 +184,8 @@

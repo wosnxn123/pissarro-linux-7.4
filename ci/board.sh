@@ -59,6 +59,7 @@ check_board() {
     expect s / compatible 'xiaomi,pissarro mediatek,mt6877 mediatek,MT6877'
     infra=$(fdtget -t i "$tree" /syscon@10001000 phandle)
     expect i /syscon@10001000 '#reset-cells' 1
+    expect s /aliases bootdevice /ufshci@11270000
     expect s /ufshci@11270000 compatible mediatek,mt6877-ufshci
     expect x /ufshci@11270000 reg '0 11270000 0 2300'
     expect s /ufshci@11270000 clock-names 'ufs-clk ufs-unipro-clk ufs-mp-clk ufs-crypto-clk'
@@ -141,6 +142,14 @@ THERMISTORS
         }'
     expect s /mtu3_0@11201000 dr_mode peripheral
     expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
+    local u2=/t-phy@11e40000/usb-phy@0 chg=/i2c5@11d00000/i2c-bus/pmic@34/charger
+    expect x "$u2" reg '0 700'
+    expect x "$u2" mediatek,external-vbus ''
+    expect i /mtu3_0@11201000 phys "$(fdtget -t i "$tree" "$u2" phandle) 3"
+    expect i /mtu3_0@11201000 extcon "$(fdtget -t i "$tree" "$chg" phandle)"
+    expect s /mtu3_0@11201000 maximum-speed high-speed
+    expect s /mtu3_0@11201000 interrupt-names device
+    expect i /mtu3_0@11201000 interrupts '0 128 4'
     expect s /i2c0@11e00000/i2c-bus/touchscreen@5d compatible goodix,gt9896
     expect s /i2c5@11d00000/i2c-bus/pmic@34 compatible mediatek,mt6360
     expect s /i2c5@11d00000/i2c-bus/pmic@34/charger compatible mediatek,mt6360-chg
@@ -162,6 +171,25 @@ THERMISTORS
     expect s "$wrap/mt6359-pmic" compatible 'mediatek,mt6359 mediatek,mt6359-pmic'
     expect i "$wrap/mt6359-pmic" interrupt-parent "$pio"
     expect i "$wrap/mt6359-pmic" interrupts '122 4'
+    local pmic="$wrap/mt6359-pmic" keypad
+    expect s "$pmic/keys" compatible 'mediatek,mt6359p-keys mediatek,mt6359-keys'
+    expect i "$pmic/keys" mediatek,long-press-mode 1
+    expect i "$pmic/keys" power-off-time-sec 8
+    expect i "$pmic/keys/power-key" linux,keycodes 116
+    expect x "$pmic/keys/power-key" wakeup-source ''
+    expect i "$pmic/keys/home-key" linux,keycodes 115
+    expect s "$pmic/mt6359_rtc" compatible mediatek,mt6358-rtc
+    expect i "$pmic/mt6359_rtc" interrupt-parent "$(fdtget -t i "$tree" "$pmic" phandle)"
+    expect i "$pmic/mt6359_rtc" interrupts '64 0'
+    keypad=$(fdtget -t s "$tree" /__symbols__ keypad)
+    expect s "$keypad" compatible mediatek,mt6779-keypad
+    expect i "$keypad" interrupts '0 106 1'
+    expect i "$keypad" linux,keymap 114
+    expect i "$keypad" mediatek,keys-per-group 1
+    expect i "$keypad" debounce-delay-ms 32
+    expect i "$keypad" mediatek,kpd-key-debounce 1024
+    expect i /toprgu@10007000 interrupts '0 109 4'
+    expect i /toprgu@10007000 timeout-sec 31
     expect i /interrupt-controller '#interrupt-cells' 3
     expect x /interrupt-controller reg '0 c000000 0 40000 0 c040000 0 200000'
     expect i /timer clock-frequency 13000000

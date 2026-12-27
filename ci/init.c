@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <linux/android/binder.h>
 #include <linux/dm-ioctl.h>
+#include <linux/rtc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +14,11 @@
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "device_node.h"
+#include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
@@ -37,11 +40,25 @@ static void check_source(void)
 	for (unsigned int i = 0; i < 8; i++) {
 		unsigned int status = (i << 4) | 0x8f;
 
-		if (pissarro_source_type(1, status) != attached[i] ||
-		    pissarro_source_type(0, status) != PISSARRO_NONE)
+		enum pissarro_source source = pissarro_source_type(1, status);
+		int connect = pissarro_data_cable(source);
+
+		if (source != attached[i] || pissarro_source_type(0, status) != PISSARRO_NONE ||
+		    connect != (i == 2 || i == 3 || i == 5))
 			fail("MT6360 stale or misclassified power source");
+		/* Exercise both old session polarities, plus ID, BVALID and UART. */
+		for (unsigned int old = 0; old < 0x10000; old++) {
+			unsigned int value = mt6877_dtm1_session(old | 0xa5a50000, connect);
+			unsigned int detached = mt6877_dtm1_session(value, pissarro_data_cable(
+								pissarro_source_type(0, status)));
+
+			if ((value & 0x3434) != (connect ? 0x3424U : 0x3410U) ||
+			    (value & ~0x3434U) != ((old | 0xa5a50000) & ~0x3434U) ||
+			    detached != ((old & ~0x3434U) | 0xa5a53410))
+				fail("MT6877 USB2 session transition");
+		}
 	}
-	puts("MT6360 BC1.2 source decoding and unplug precedence passed");
+	puts("MT6360 BC1.2, USB2 session bits and unplug precedence passed");
 }
 
 static void check_gauge(void)
@@ -131,6 +148,43 @@ static void check_mapper(void)
 	if (seen != (1U << (sizeof(required) / sizeof(*required))) - 1)
 		fail("missing Android device-mapper target");
 	close(fd);
+}
+
+/* Exercise the Android RTC ABI with the virt machine's PL031, never a phone. */
+static void check_rtc(void)
+{
+	struct rtc_time now;
+	struct rtc_wkalrm alarm = { .enabled = 1 }, readback;
+	struct tm utc;
+	int fd;
+
+	if (device_node("/sys/class/rtc/rtc0/dev", "/dev/rtc0", S_IFCHR))
+		fail("rtc0 device");
+	fd = open("/dev/rtc0", O_RDWR | O_CLOEXEC);
+	if (fd < 0 || ioctl(fd, RTC_RD_TIME, &now))
+		fail("RTC_RD_TIME");
+	struct tm clock = {
+		.tm_year = now.tm_year, .tm_mon = now.tm_mon, .tm_mday = now.tm_mday,
+		.tm_hour = now.tm_hour, .tm_min = now.tm_min, .tm_sec = now.tm_sec,
+	};
+	time_t stamp = timegm(&clock);
+	if (stamp < 0 || llabs((long long)stamp - time(NULL)) > 5)
+		fail("RTC to system time handoff");
+	stamp += 60;
+	if (!gmtime_r(&stamp, &utc))
+		fail("RTC alarm time");
+	alarm.time = (struct rtc_time) {
+		.tm_year = utc.tm_year, .tm_mon = utc.tm_mon, .tm_mday = utc.tm_mday,
+		.tm_hour = utc.tm_hour, .tm_min = utc.tm_min, .tm_sec = utc.tm_sec,
+	};
+	if (ioctl(fd, RTC_WKALM_SET, &alarm) || ioctl(fd, RTC_WKALM_RD, &readback) ||
+	    !readback.enabled || readback.time.tm_year != utc.tm_year || readback.time.tm_mon != utc.tm_mon ||
+	    readback.time.tm_mday != utc.tm_mday || readback.time.tm_hour != utc.tm_hour ||
+	    readback.time.tm_min != utc.tm_min || readback.time.tm_sec != utc.tm_sec ||
+	    ioctl(fd, RTC_AIE_OFF, 0) || ioctl(fd, RTC_WKALM_RD, &readback) || readback.enabled)
+		fail("RTC wake alarm round trip");
+	close(fd);
+	puts("PL031 RTC to wall clock, alarm readback and disarm passed");
 }
 
 static void check_zram(void)
@@ -230,6 +284,7 @@ int main(void)
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
+	check_rtc();
 	check_zram();
 	check_lvts();
 	check_gauge();

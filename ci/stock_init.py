@@ -7,7 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stock_ota import EARLY_EXT4, LOGICAL, prepare
+from stock_ota import EARLY_EXT4, LOGICAL, RESCUE_UUID, prepare
 
 
 class StockBoot:
@@ -25,6 +25,7 @@ class StockBoot:
         self.early = set(EARLY_EXT4.values())
         self.overlays = {"/product/app", "/product/lib64", "/system/framework", "/system/lib64"}
         self.swap = False
+        self.rescue = False
 
     def accept(self, line):
         if "Returning avb_handle with status: Success" in line:
@@ -63,8 +64,12 @@ class StockBoot:
                 self.overlays.discard(overlay[1])
             if re.search(r"Adding [1-9]\d*k swap on /dev/block/zram0\.", line):
                 self.swap = True
+            # This direct init mount isn't logged by fs_mgr. Match the actual
+            # ext4 volume after swap, not fs_mgr's earlier temporary fsck mount.
+            if self.swap and f": mounted filesystem {RESCUE_UUID} r/w " in line:
+                self.rescue = True
         return (self.coldboot and not self.managers and not self.contexts and
-                not self.early and not self.overlays and self.swap)
+                not self.early and not self.overlays and self.swap and self.rescue)
 
 
 def boot(root, uri=None):
@@ -81,12 +86,19 @@ def boot(root, uri=None):
     if uri:
         cmd += ["-drive", f"file={uri},format=raw,if=none,id=stock",
                 "-device", "virtio-blk-device,bus=virtio-mmio-bus.0,drive=stock"]
-        args += " androidboot.boot_devices=a000000.virtio_mmio androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
+        # The controller differs, but use the same /aliases/bootdevice path
+        # as the phone. Never replace Xiaomi's init scripts or ueventd rules.
+        dtb = root / "virt.dtb"
+        subprocess.run(["qemu-system-aarch64", "-machine", f"virt,gic-version=3,dumpdtb={dtb}",
+                        "-cpu", "max", "-smp", "8", "-m", "2048", "-display", "none", "-nic", "none"],
+                       check=True, timeout=15)
+        subprocess.run(["fdtput", "-p", "-t", "s", dtb, "/aliases", "bootdevice", "/virtio_mmio@a000000"], check=True)
+        cmd += ["-dtb", dtb]
+        args += " androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
         # Android manages tracefs itself. Use the Binder driver's optional
         # context-manager log bit (15) in addition to its normal mask (7).
         args += " binder.debug_mask=0x8007"
-    else:
-        args += " androidboot.boot_devices=bootdevice"
+    args += " androidboot.boot_devices=bootdevice"
     cmd += ["-device", "virtio-rng-device", "-append", args]
     started = False
     warning = False
@@ -111,16 +123,19 @@ def boot(root, uri=None):
                                                    "Optional schedtune cgroup controller is not mounted",
                                                    "Failed to setup schedtune cgroup", 'comm="kdevtmpfs"',
                                                    "Unable to open zram conf", "fs_mgr_swapon_all() failed",
+                                                   "/dev/block/bootdevice/by-name/rescue: Can't lookup blockdev",
                                                    "Math result not representable", "cpu.uclamp.latency_sensitive': open() failed",
                                                    "Failed to initialize property area", "SetupMountNamespaces failed")):
                     raise RuntimeError("Stock normal boot failed")
+                if "u:r:hal_bootctl_default:s0" in line and "tcontext=u:object_r:unlabeled:s0" in line:
+                    raise RuntimeError("Boot HAL encountered an unlabeled filesystem")
                 if "init first stage started!" in line:
                     started = True
                 if stock:
                     if started and stock.accept(line):
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
                               "second-stage init, ueventd coldboot, three registered Binder context managers, "
-                              "Xiaomi overlays, six empty ext4 mounts and active ZRAM swap.")
+                              "Xiaomi overlays, five vendor ext4 mounts, ZRAM swap and the rescue volume.")
                         return
                 else:
                     marker = "partition(s) not found in /sys, waiting for their uevent(s): "

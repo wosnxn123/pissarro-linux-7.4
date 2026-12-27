@@ -13,6 +13,7 @@
 	model = "Xiaomi Redmi Note 11 Pro (pissarro)";
 	compatible = "xiaomi,pissarro", "mediatek,mt6877", "mediatek,MT6877";
 	aliases {
+		bootdevice = &ufshci;
 		serial0 = &apuart0;
 		i2c0 = &i2c0;
 		i2c5 = &i2c5;
@@ -85,7 +86,10 @@
 	#address-cells = <0>;
 
 	keys {
-		compatible = "mediatek,mt6359-keys";
+		compatible = "mediatek,mt6359p-keys", "mediatek,mt6359-keys";
+		/* Rely: ONEKEY_REBOOT_NORMAL_MODE, KPD_PMIC_LPRST_TD=0. */
+		mediatek,long-press-mode = <1>;
+		power-off-time-sec = <8>;
 		power-key {
 			linux,keycodes = <KEY_POWER>;
 			wakeup-source;
@@ -128,7 +132,8 @@
 	keypad,num-rows = <1>;
 	keypad,num-columns = <3>;
 	linux,keymap = <KEY_VOLUMEDOWN>;
-	debounce-delay-ms = <16>;
+	mediatek,keys-per-group = <1>;
+	debounce-delay-ms = <32>; /* Rely KP_DEBOUNCE = 0x400 at 32 ticks/ms. */
 };
 &i2c9 {
 	compatible = "mediatek,mt6877-i2c";
@@ -165,6 +170,7 @@
 			clocks = <&clk26m>;
 			clock-names = "ref";
 			#phy-cells = <1>;
+			mediatek,external-vbus;
 			mediatek,eye-vrt = <6>;
 			mediatek,eye-term = <6>;
 			mediatek,discth = <15>;
@@ -181,7 +187,7 @@
 	interrupt-names = "device";
 	phys = <&pissarro_u2 PHY_TYPE_USB2>;
 	vusb33-supply = <&vusb>;
-	/delete-property/ extcon;
+	extcon = <&pissarro_chg>;
 	/delete-property/ mediatek,syscon-wakeup;
 	/delete-property/ phy-cells;
 	dr_mode = "peripheral";

@@ -6,6 +6,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+from shutil import copyfileobj
 from struct import pack, unpack_from
 import subprocess
 
@@ -19,9 +20,16 @@ PAYLOAD = 3868
 MANIFEST_SIZE = 233695
 LOGICAL = ("system", "vendor", "product", "system_ext", "mi_ext")
 PHYSICAL = ("boot", "vbmeta", "vbmeta_system", "vbmeta_vendor")
-# Non-personal, empty filesystems for mount_all --early in vendor/etc/fstab.mt6877.
-EARLY_EXT4 = {"rescue": "/cache", "protect1": "/mnt/vendor/protect_f", "protect2": "/mnt/vendor/protect_s",
+# /cache points to /data/cache, absent before late-fs. After swapon_all the
+# vendor's init.mt6877.rc mounts rescue explicitly under /mnt/rescue instead.
+RESCUE_UUID = "87a0cbc4-6670-43e7-aa82-e2f2a31db704"
+EARLY_EXT4 = {"protect1": "/mnt/vendor/protect_f", "protect2": "/mnt/vendor/protect_s",
               "nvdata": "/mnt/vendor/nvdata", "nvcfg": "/mnt/vendor/nvcfg", "persist": "/mnt/vendor/persist"}
+# Root labels from the pinned ramdisk's plat_file_contexts and vendor_file_contexts.
+# The boot HAL visits /metadata before init can restore labels on a newly made fs.
+EXT4_TYPES = {"metadata": "metadata_file", "rescue": "cache_file", "protect1": "protect_f_data_file",
+              "protect2": "protect_s_data_file", "nvdata": "nvdata_file", "nvcfg": "nvcfg_file",
+              "persist": "persist_data_file"}
 
 
 def fetch(start, length, digest):
@@ -92,6 +100,24 @@ def super_metadata(offsets, sizes, total):
     return bytes(4096) + geometry.ljust(4096, b"\0") * 2 + slot * (slots * 2)
 
 
+def blank_ext4(root, disk, name, size):
+    # Label synthetic volumes offline, never the OTA or a host filesystem.
+    image = root / "empty.ext4"
+    label = f"u:object_r:{EXT4_TYPES[name]}:s0\0".encode()
+    (root / "context").write_bytes(label)
+    uid = RESCUE_UUID if name == "rescue" else "random"
+    subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-U", uid, image,
+                    str(size // 4096)], check=True)
+    subprocess.run(["debugfs", "-w", "-R", "ea_set -f context / security.selinux", image],
+                   cwd=root, check=True)
+    actual = subprocess.check_output(["debugfs", "-R", "ea_get -V / security.selinux", image])
+    if actual != label + b"\n" or image.stat().st_size != size:
+        raise ValueError(f"invalid synthetic ext4 volume {name}")
+    with image.open("rb") as source:
+        copyfileobj(source, disk, MIB)
+    image.unlink()
+
+
 def prepare(root):
     parts = partitions()
     sizes = {p: parts[p].new_partition_info.size for p in LOGICAL + PHYSICAL}
@@ -108,8 +134,8 @@ def prepare(root):
     # rest zero-filled; never extend boot, whose AVB footer is end-relative.
     layout = {p + "_a": max(sizes[p], 65536) if p.startswith("vbmeta") else sizes[p]
               for p in PHYSICAL}
-    layout.update(metadata=32 * MIB, misc=4 * MIB, super=total)
-    layout.update(dict.fromkeys(EARLY_EXT4, 32 * MIB))
+    layout.update(misc=4 * MIB, para=4 * MIB, super=total)
+    layout.update(dict.fromkeys(EXT4_TYPES, 32 * MIB))
     table = "label: gpt\nunit: sectors\n\n"
     start = MIB
     gpt = {}
@@ -122,9 +148,9 @@ def prepare(root):
         disk.truncate(start + MIB)
         subprocess.run(["sfdisk", "--no-reread", "--no-tell-kernel", path], input=table,
                        text=True, check=True)
-        for name in ("metadata", *EARLY_EXT4):
-            subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-E",
-                            f"offset={gpt[name]}", path, str(layout[name] // 4096)], check=True)
+        for name in EXT4_TYPES:
+            disk.seek(gpt[name])
+            blank_ext4(root, disk, name, layout[name])
         disk.seek(gpt["super"])
         disk.write(super_metadata(relative, sizes, total))
         deferred = []

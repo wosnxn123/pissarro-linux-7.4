@@ -4,7 +4,8 @@
 
 /* MT6360 USB_STATUS1[6:4] as interpreted by Pissarro's mt6360_pmu_chg.
  * A stale detector result after unplug is not a live input. The nonstandard
- * adapter is an AC supply in Xiaomi's Android ABI, not a USB data host.
+ * adapter is an AC supply in Xiaomi's Android ABI, but Rely still permits
+ * the device-side USB handshake (mtk_chg_type_det.c:323).
  */
 enum pissarro_source {
 	PISSARRO_NONE,
@@ -31,6 +32,12 @@ static inline enum pissarro_source pissarro_source_type(int vbus, unsigned int s
 	default:
 		return PISSARRO_UNCLASSIFIED;
 	}
+}
+
+static inline int pissarro_data_cable(enum pissarro_source source)
+{
+	return source == PISSARRO_SDP || source == PISSARRO_CDP ||
+	       source == PISSARRO_NONSTANDARD;
 }
 
 #endif

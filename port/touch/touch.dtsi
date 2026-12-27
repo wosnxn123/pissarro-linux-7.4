@@ -93,7 +93,7 @@
 			};
 
 			/* Read-only monitor on xiaomi,pissarro, no charge or OTG setup. */
-			charger {
+			pissarro_chg: charger {
 				compatible = "mediatek,mt6360-chg";
 				status = "okay";
 			};
