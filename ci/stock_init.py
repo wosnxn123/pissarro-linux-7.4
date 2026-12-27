@@ -10,7 +10,9 @@ from stock_ota import prepare
 
 
 def boot(root, uri=None):
-    args = ("console=ttyAMA0 ignore_loglevel panic=1 oops=panic bootopt=64S3,32N2,64N2 "
+    # Android writes first-stage diagnostics to /dev/kmsg; the default burst
+    # limit loses the actual failure after fsck. These flags are VM-only.
+    args = ("console=ttyAMA0 ignore_loglevel printk.devkmsg=on panic=1 oops=panic bootopt=64S3,32N2,64N2 "
             "buildvariant=user androidboot.hardware=mt6877 androidboot.slot_suffix=_a "
             "androidboot.force_normal_boot=1")
     cmd = ["timeout", "600" if uri else "60", "qemu-system-aarch64", "-machine", "virt,gic-version=3",
@@ -20,7 +22,8 @@ def boot(root, uri=None):
     if uri:
         cmd += ["-drive", f"file={uri},format=raw,if=none,id=stock",
                 "-device", "virtio-blk-device,bus=virtio-mmio-bus.0,drive=stock"]
-        args += " androidboot.boot_devices=a000000.virtio_mmio " + os.environ["OTA_AVB"]
+        args += " tp_printk trace_event=signal:signal_deliver,sched:sched_process_exec"
+        args += " androidboot.boot_devices=a000000.virtio_mmio androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
     else:
         args += " androidboot.boot_devices=bootdevice"
     cmd += ["-device", "virtio-rng-device", "-append", args]
