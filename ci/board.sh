@@ -143,7 +143,15 @@ THERMISTORS
     expect s /mtu3_0@11201000 maximum-speed high-speed
     expect s /mtu3_0@11201000 interrupt-names device
     expect i /mtu3_0@11201000 interrupts '0 128 4'
-    expect s /i2c0@11e00000/i2c-bus/touchscreen@5d compatible goodix,gt9896
+    local touch=/i2c0@11e00000/i2c-bus/touchscreen@5d legacy=/i2c0@11e00000/gt9896@5d preset values=''
+    expect s "$touch" compatible goodix,gt9896
+    expect x "$touch" wakeup-source ''
+    for preset in 1 2 3; do
+        values+="$(fdtget -t i "$tree" "$legacy" goodix,touch-game-param-config$preset) "
+    done
+    expect bi "$touch" xiaomi,game-presets "${values% }"
+    expect i "$touch" touchscreen-size-x 8641
+    expect i "$touch" touchscreen-size-y 19201
     expect s /i2c5@11d00000/i2c-bus/pmic@34 compatible mediatek,mt6360
     expect s /i2c5@11d00000/i2c-bus/pmic@34/charger compatible mediatek,mt6360-chg
     expect s /i2c5@11d00000/i2c-bus/pmic@34/charger status okay
@@ -156,6 +164,8 @@ THERMISTORS
     local wrap=/pwrap@10026000 top pio
     top=$(fdtget -t i "$tree" /syscon@10000000 phandle)
     pio=$(fdtget -t i "$tree" /pinctrl phandle)
+    expect i "$touch" interrupts-extended "$pio 14 2"
+    expect i "$touch" reset-gpios "$pio 15 1"
     expect s "$wrap" compatible mediatek,mt6877-pwrap
     expect x "$wrap" reg '0 10026000 0 1000 0 10028000 0 1000'
     expect s "$wrap" reg-names 'pwrap spi_mst'

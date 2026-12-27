@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* CI initramfs only. No phone partitions or firmware are attached. */
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/android/binder.h>
 #include <linux/dm-ioctl.h>
@@ -19,6 +20,7 @@
 
 #include "device_node.h"
 #include "../port/display/linux/drivers/gpu/drm/panel/panel-xiaomi-k16-lk.h"
+#include "../port/touch/linux/drivers/input/touchscreen/goodix_gt9896_protocol.h"
 #include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
@@ -186,6 +188,53 @@ static void check_rtc(void)
 		fail("RTC wake alarm round trip");
 	close(fd);
 	puts("PL031 RTC to wall clock, alarm readback and disarm passed");
+}
+
+static void check_goodix(void)
+{
+	/* Two-finger capture from the Ac1d1x Pissarro bring-up log. */
+	unsigned char frame[] = {
+		0x80, 0xad, 0x02, 0, 0, 0, 0x01, 0x2f,
+		0x02, 0x01, 0x0f, 0x5e, 0x29, 0xfb, 0x0c, 0xa3,
+		0x12, 0x00, 0x16, 0x72, 0x27, 0xf6, 0x0c, 0xac, 0x04, 0xb2,
+	};
+	unsigned char wake[] = { 0x20, 0, 0, 0, 0xcc, 0, 0, 0xec };
+	const unsigned char presets[3][4] = { {3, 3, 1, 3}, {2, 4, 2, 3}, {4, 4, 3, 1} };
+	struct gt9896_settings s = gt9896_defaults;
+	unsigned char cmd[5];
+	int info[] = { 0, 6, 0, 0 };
+
+	if (!gt9896_checksum_valid(frame, 6) || !gt9896_checksum_valid(frame + 8, 16) ||
+	    gt9896_double_tap(frame) || !gt9896_double_tap(wake))
+		fail("Yellowstone contact and gesture recognition");
+	frame[10] ^= 1;
+	wake[7] ^= 1;
+	if (gt9896_checksum_valid(frame + 8, 16) || gt9896_double_tap(wake))
+		fail("Yellowstone damaged event accepted");
+	if (gt9896_mode_request(&s, presets, 5, info) || memcmp(info, (int[]){1, 1, 1, 3}, sizeof(info)) ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){0, 0, 1}) ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){0, 8, 3}) ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){0, 14, 1}) ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){0, 6, 2}))
+		fail("Xiaomi touch presets");
+	gt9896_game_command(&s, cmd);
+	if (memcmp(cmd, (unsigned char[]){0x0e, 0xa2, 0x93, 0x01, 0x43}, sizeof(cmd)))
+		fail("Yellowstone rotation, profile and checksum");
+	if (gt9896_mode_request(&s, presets, 0, (int[4]){0, 6, 99}) ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){0, 7, -1}) ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){0, -1, 3}) != -EOPNOTSUPP ||
+	    gt9896_mode_request(&s, presets, 0, (int[4]){1, 6, 1}) != -EINVAL ||
+	    gt9896_mode_request(&s, presets, 7, (int[4]){0, 0, 1}) != -ENOTTY)
+		fail("Xiaomi touch bounds");
+	gt9896_game_command(&s, cmd);
+	if (memcmp(cmd, (unsigned char[]){0x0e, 0xa4, 0x19, 0, 0xcb}, sizeof(cmd)))
+		fail("Yellowstone out-of-range profile selection");
+	if (gt9896_mode_request(&s, presets, 6, (int[4]){0, 0}) || !s.double_tap)
+		fail("Xiaomi game reset changed double tap");
+	gt9896_game_command(&s, cmd);
+	if (memcmp(cmd, (unsigned char[]){0x0f, 0x80, 0x80, 0x01, 0x0f}, sizeof(cmd)))
+		fail("Yellowstone orientation lost on game reset");
+	puts("GT9896: contact capture, double-tap checksum, rotation and Xiaomi game modes passed");
 }
 
 static void check_k16(void)
@@ -356,6 +405,7 @@ int main(void)
 	check_mapper();
 	check_bootinfo();
 	check_k16();
+	check_goodix();
 	check_rtc();
 	check_zram();
 	check_lvts();
