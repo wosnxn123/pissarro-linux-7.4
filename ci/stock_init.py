@@ -123,6 +123,7 @@ def boot(root, uri=None):
                                                    "Optional schedtune cgroup controller is not mounted",
                                                    "Failed to setup schedtune cgroup", 'comm="kdevtmpfs"',
                                                    "Unable to open zram conf", "fs_mgr_swapon_all() failed",
+                                                   "Failed to open /proc/bootprof", "Failed to write /proc/bootprof",
                                                    "/dev/block/bootdevice/by-name/rescue: Can't lookup blockdev",
                                                    "Math result not representable", "cpu.uclamp.latency_sensitive': open() failed",
                                                    "Failed to initialize property area", "SetupMountNamespaces failed")):

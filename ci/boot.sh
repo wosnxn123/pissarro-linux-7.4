@@ -54,14 +54,20 @@ EOF
 work/out/scripts/gen_init_cpio work/ramfs.list > work/ramfs.cpio
 truncate -s 256M work/template.raw
 mkfs.f2fs -g android -q -f work/template.raw
+qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu max -m 1536 -smp 2 \
+    -display none -nic none
 for kernel in dist/Image-lk.gz work/aligned; do
     log="work/logs/boot-${kernel##*/}.log"
+    # Test an LK alarm boot from UFS and a tag truncated after its header.
+    tag=(04000000 01000000)
+    if [[ $kernel == work/aligned ]]; then tag+=(07000000 02000000); fi
+    fdtput -p -t x work/smoke.dtb /chosen atag,boot "${tag[@]}"
     truncate -s 32M work/metadata.raw
     mke2fs -t ext4 -F -q -b 4096 work/metadata.raw
     truncate -s 0 work/userdata.raw
     truncate -s 256M work/userdata.raw
     timeout 150 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 1536 -smp 2 \
-        -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio \
+        -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio -dtb work/smoke.dtb \
         -device virtio-rng-device \
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \

@@ -187,6 +187,48 @@ static void check_rtc(void)
 	puts("PL031 RTC to wall clock, alarm readback and disarm passed");
 }
 
+static void check_bootinfo(void)
+{
+	const char *mode = "/sys/class/BOOT/BOOT/boot/boot_mode";
+	const char *type = "/sys/class/BOOT/BOOT/boot/boot_type";
+	struct stat tag;
+	char report[1024];
+	int fd;
+	ssize_t len;
+
+	if (stat("/sys/firmware/devicetree/base/chosen/atag,boot", &tag))
+		fail("LK boot tag");
+	if (tag.st_size == 16) {
+		const char *files[] = {mode, type, "/proc/boot_mode"};
+		const char *expect[] = {"7\n", "2\n", "\n\rMTK BOOT MODE : ALARM BOOT\n"};
+
+		for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
+			fd = open(files[i], O_RDONLY);
+			if (fd < 0 || read(fd, report, sizeof(report)) != (ssize_t)strlen(expect[i]) ||
+			    memcmp(report, expect[i], strlen(expect[i])))
+				fail(files[i]);
+			close(fd);
+		}
+	} else if (tag.st_size != 8 || !access(mode, F_OK) || !access(type, F_OK) ||
+		   !access("/proc/boot_mode", F_OK)) {
+		fail("truncated LK tag exposed boot mode");
+	}
+	fd = open("/proc/bootprof", O_RDWR);
+	if (fd < 0 || write(fd, "begin", 5) != 5 || write(fd, "0", 1) != 1 ||
+	    write(fd, "muted", 5) != 5 || write(fd, "1", 1) != 1 ||
+	    write(fd, "finish", 6) != 6 || write(fd, "0", 1) != 1 || lseek(fd, 0, SEEK_SET) != 0)
+		fail("bootprof marker write");
+	len = read(fd, report, sizeof(report) - 1);
+	if (len <= 0)
+		fail("bootprof read");
+	report[len] = 0;
+	if (!strstr(report, "0\t    BOOT PROF") || !strstr(report, ": begin\n") ||
+	    strstr(report, "muted") || !strstr(report, ": finish\n"))
+		fail("bootprof marker gating");
+	close(fd);
+	printf("LK tag (%ld bytes) and bootprof pause/resume passed\n", (long)tag.st_size);
+}
+
 static void check_zram(void)
 {
 	FILE *attr = fopen("/sys/block/zram0/max_comp_streams", "r");
@@ -284,6 +326,7 @@ int main(void)
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
+	check_bootinfo();
 	check_rtc();
 	check_zram();
 	check_lvts();
