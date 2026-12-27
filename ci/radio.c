@@ -4,7 +4,33 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../port/radio/linux/drivers/misc/mediatek/connectivity/common/pissarro_bgf_patch.h"
+
+/* 32768 words of 0xffff sum to 0x7fff8000. The next 0x8000 word
+ * triggers a signed fold to -32768. Check both final and in-stream folds.
+ */
+static void check_carry(unsigned char *data)
+{
+	unsigned int off;
+	size_t pos = BGF_EMI_HEADER + 65536;
+
+	memset(data, 0, BGF_EMI_HEADER);
+	data[27] = 0xf0;
+	memset(data + BGF_EMI_HEADER, 0xff, 65536);
+	data[pos] = 0;
+	data[pos + 1] = 0x80;
+	data[47] = 0x80;
+	assert(!bgf_patch_offset(data, pos + 2, 0, &off) && off == 0);
+	data[pos + 2] = 1;
+	data[46] = 0xff;
+	data[47] = 0x7f;
+	assert(!bgf_patch_offset(data, pos + 3, 0, &off));
+	data[pos + 2] = 0;
+	data[pos + 3] = 0x80;
+	data[47] = 0xff;
+	assert(!bgf_patch_offset(data, pos + 4, 0, &off));
+}
 
 int main(void)
 {
@@ -12,10 +38,10 @@ int main(void)
 	int bt;
 
 	assert(data);
+	check_carry(data);
 	for (bt = 0; bt <= 1; ++bt) {
 		unsigned int off;
 		size_t size = bt ? 2912076 : 141622;
-
 		int ret;
 
 		assert(fread(data, 1, size, stdin) == size);
