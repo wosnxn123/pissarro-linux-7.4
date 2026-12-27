@@ -418,6 +418,8 @@ int main(void)
 	check_usb();
 	check_cgroups();
 	check_program("/schedtune");
+	check_program("/uidstats");
+	check_program("/blkio");
 	if (access("/selinux/enforce", F_OK))
 		fail("SELinux interface");
 	puts("PASS: Pissarro kernel VM smoke");

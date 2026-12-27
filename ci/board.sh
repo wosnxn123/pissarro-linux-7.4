@@ -198,6 +198,9 @@ THERMISTORS
     expect x /interrupt-controller reg '0 c000000 0 40000 0 c040000 0 200000'
     expect i /timer clock-frequency 13000000
     expect s /psci method smc
+    expect s /reserved-memory/zmc-default compatible mediatek,zone_movable_cma
+    expect x /reserved-memory/zmc-default size '0 35000000'
+    expect x /reserved-memory/zmc-default reusable ''
     expect x /reserved-memory/soter-shared-mem size '0 c00000'
     expect x /reserved-memory/reserve-memory-mcupm_share size '0 610000'
     expect x /reserved-memory/reserve-memory-sspm_share size '0 510000'

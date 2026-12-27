@@ -32,6 +32,12 @@
  * Reserve the complete firmware allocation independently of Linux logging.
  */
 &reserved_memory {
+	/* Keep the LK size/placement policy. Only the dynamic, mapped ZMC
+	 * pool may back movable pages; no-map firmware buffers stay private.
+	 */
+	zmc-default {
+		reusable;
+	};
 	reserve-memory-scp_share {
 		size = <0 0x320000>;
 	};

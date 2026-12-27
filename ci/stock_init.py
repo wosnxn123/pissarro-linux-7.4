@@ -132,6 +132,8 @@ def boot(root, uri=None):
                                                    "Math result not representable", "cpu.uclamp.latency_sensitive': open() failed",
                                                    "Failed to initialize property area", "SetupMountNamespaces failed")):
                     raise RuntimeError("Stock normal boot failed")
+                if "and failed:" in line and re.search(r"'write /dev/blkio/(background/)?blkio\.(weight|bfq\.weight|group_idle) ", line):
+                    raise RuntimeError("Stock init failed to apply blkio scheduling policy")
                 if "u:r:hal_bootctl_default:s0" in line and "tcontext=u:object_r:unlabeled:s0" in line:
                     raise RuntimeError("Boot HAL encountered an unlabeled filesystem")
                 if "init first stage started!" in line:

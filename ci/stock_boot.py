@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from dt_table import PAGE, check_digest, unpack
+from ram import check_layouts
 from unpack_bootimg import unpack_boot_image
 
 
@@ -23,7 +24,8 @@ def check_boot_images(root, disk, start, partition):
             info.dtb_load_address, info.second_size, info.recovery_dtbo_size) != (
             "ANDROID!", 2, 1660, PAGE, 0x40080000, 0x51100000, 0x47C80000, 0x47C80000, 0, 0):
         raise ValueError("unexpected Pissarro LK boot layout")
-    unpack((stock / "dtb").read_bytes())
+    base = stock / "base.dtb"
+    base.write_bytes(unpack((stock / "dtb").read_bytes()))
     check_digest((stock / "ramdisk").read_bytes(),
                  "36d56ac503f7a07d97be5a420b89bd80ebbf3c8da0d59370e14795327797bfe6")
 
@@ -37,6 +39,7 @@ def check_boot_images(root, disk, start, partition):
     tables = sorted(Path("dist").glob("*-base.dtb.table"))
     if len(tables) != 4:
         raise ValueError("expected headless, LK-selected and two fixed K16 base tables")
+    check_layouts(base, tables)
     for table in tables:
         args[args.index("--dtb") + 1] = table
         subprocess.run([sys.executable, "work/mkbootimg.py", *args, "--output", payload], check=True)

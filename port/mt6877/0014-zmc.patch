@@ -1,0 +1,25 @@
+--- a/drivers/soc/mediatek/Kconfig
++++ b/drivers/soc/mediatek/Kconfig
+@@ -5,6 +5,14 @@
+ menu "MediaTek SoC drivers"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+ 
++config MT6877_ZMC
++	bool "MT6877 private movable memory pool"
++	depends on CMA && OF_EARLY_FLATTREE && OF_RESERVED_MEM
++	help
++	  Allow movable allocations in the dynamic, reusable MT6877 ZMC
++	  reservation. Fixed firmware allocations are not eligible. This
++	  does not provide a trusted-memory allocator or a DMA heap.
++
+ config MT6877_BOOTINFO
+ 	bool "MediaTek Android LK boot metadata and userspace markers"
+ 	depends on OF && PROC_FS && SYSFS
+--- a/drivers/soc/mediatek/Makefile
++++ b/drivers/soc/mediatek/Makefile
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_MT6877_ZMC) += mt6877-zmc.o
+ obj-$(CONFIG_MT6877_BOOTINFO) += mt6877-bootinfo.o
+ obj-$(CONFIG_MTK_CMDQ) += mtk-cmdq-helper.o
+ obj-$(CONFIG_MTK_DEVAPC) += mtk-devapc.o

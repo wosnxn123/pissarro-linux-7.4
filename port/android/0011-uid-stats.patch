@@ -1,0 +1,113 @@
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -5,6 +5,13 @@
+ 
+ menu "Misc devices"
+ 
++config UID_SYS_STATS
++	bool "Android per-UID CPU and I/O statistics"
++	depends on PROC_FS && TASK_IO_ACCOUNTING && 64BIT
++	help
++	  Account CPU time and foreground/background I/O by UID for
++	  Android's /proc/uid_cputime, /proc/uid_io and /proc/uid_procstat.
++
+ config SENSORS_LIS3LV02D
+ 	tristate
+ 	depends on INPUT
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -69,6 +69,7 @@
+ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
+ obj-y				+= keba/
+ obj-y				+= amd-sbi/
++obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ obj-$(CONFIG_TC9564_PCI)	+= tc9564-pci.o
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -833,6 +833,24 @@
+ struct task_ipi_mask { };
+ #endif
+ 
++#ifdef CONFIG_UID_SYS_STATS
++struct uid_io_stats {
++	u64 rchar, wchar;
++	u64 read_bytes, write_bytes;
++	u64 fsync;
++};
++
++struct uid_task_stats {
++	/* Last values charged to a UID; reset on fork. */
++	struct uid_io_stats io;
++	u64 utime, stime;
++	u64 syscfs;
++	bool exited;
++};
++
++void uid_sys_stats_account(bool exiting);
++#endif
++
+ struct task_struct {
+ #ifdef CONFIG_THREAD_INFO_IN_TASK
+ 	/*
+@@ -1335,6 +1353,9 @@
+ 	kernel_siginfo_t		*last_siginfo;
+ 
+ 	struct task_io_accounting	ioac;
++#ifdef CONFIG_UID_SYS_STATS
++	struct uid_task_stats		uid_stats;
++#endif
+ #ifdef CONFIG_PSI
+ 	/* Pressure stall state */
+ 	unsigned int			psi_flags;
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -2234,6 +2234,9 @@
+ #endif
+ 
+ 	task_io_accounting_init(&p->ioac);
++#ifdef CONFIG_UID_SYS_STATS
++	memset(&p->uid_stats, 0, sizeof(p->uid_stats));
++#endif
+ 	acct_clear_integrals(p);
+ 
+ 	posix_cputimers_init(&p->posix_cputimers);
+--- a/kernel/cred.c
++++ b/kernel/cred.c
+@@ -413,6 +413,10 @@
+ 	if (new->user != old->user || new->user_ns != old->user_ns)
+ 		inc_rlimit_ucounts(new->ucounts, UCOUNT_RLIMIT_NPROC, 1);
+ 
++#ifdef CONFIG_UID_SYS_STATS
++	if (!uid_eq(old->uid, new->uid))
++		uid_sys_stats_account(false);
++#endif
+ 	rcu_assign_pointer(task->real_cred, new);
+ 	task->cred = new;
+ 	if (new->user != old->user || new->user_ns != old->user_ns)
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -947,6 +947,9 @@
+ 
+ 	tsk->exit_code = code;
+ 	taskstats_exit(tsk, group_dead);
++#ifdef CONFIG_UID_SYS_STATS
++	uid_sys_stats_account(true);
++#endif
+ 	trace_sched_process_exit(tsk, group_dead);
+ 
+ 	/*
+--- a/fs/sync.c
++++ b/fs/sync.c
+@@ -208,6 +208,10 @@
+ 	if (fd_empty(f))
+ 		return -EBADF;
+ 
++#ifdef CONFIG_UID_SYS_STATS
++	/* Count fsync and fdatasync attempts on valid descriptors. */
++	WRITE_ONCE(current->uid_stats.syscfs, current->uid_stats.syscfs + 1);
++#endif
+ 	return vfs_fsync(fd_file(f), datasync);
+ }
+ 

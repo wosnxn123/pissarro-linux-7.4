@@ -23,7 +23,7 @@ cp work/lk work/aligned
 printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
 printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
 
-for program in init storage schedtune network; do
+for program in init storage schedtune network uidstats blkio ram; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
@@ -44,6 +44,9 @@ dir /metadata 755 0 0
 dir /data 755 0 0
 file /storage work/storage 755 0 0
 file /schedtune work/schedtune 755 0 0
+file /uidstats work/uidstats 755 0 0
+file /blkio work/blkio 755 0 0
+file /ram work/ram 755 0 0
 file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
@@ -53,6 +56,19 @@ file /memory64 work/memory-aarch64-linux-gnu 755 0 0
 file /memory32 work/memory-arm-linux-gnueabihf 755 0 0
 EOF
 work/out/scripts/gen_init_cpio work/ramfs.list > work/ramfs.cpio
+
+# A drive-less VM with the merged board's dynamic reservation requests.
+# Test the four parameters LK appends, at an address reserved only in virt.
+python3 ci/ram.py
+log=work/logs/warm-ram.log
+timeout 60 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 4096 -smp 2 \
+    -nographic -nic none -kernel dist/Image-lk.gz -initrd work/ramfs.cpio -dtb work/ram.dtb \
+    -append 'console=ttyAMA0 rdinit=/ram cma=16M panic=0 oops=panic ramoops.mem_address=0x9df00000 ramoops.mem_size=0x100000 ramoops.pmsg_size=0x40000 ramoops.console_size=0x80000' \
+    | tee "$log"
+[[ $(grep -cF 'Requesting PSCI warm reset' "$log") == 1 ]]
+grep -F 'PASS: private CMA and warm-reset pmsg + console' "$log"
+if grep -E 'Kernel panic|WARNING: |BUG: |Oops:|failed to (allocate memory for node|reserve memory for node)' "$log"; then exit 1; fi
+
 truncate -s 256M work/template.raw
 mkfs.f2fs -g android -q -f work/template.raw
 qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu max -m 1536 -smp 2 \
