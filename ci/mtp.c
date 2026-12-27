@@ -18,6 +18,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "device_node.h"
+
 #define CHECK(expr) do { if (!(expr)) { \
 	fprintf(stderr, "%zu-bit USB %s:%d: %s (%m)\n", sizeof(void *) * 8, __FILE__, __LINE__, #expr); \
 	exit(1); \
@@ -26,6 +28,7 @@
 #define GADGET "/config/usb_gadget/g1/"
 #define PORT "/sys/bus/usb/devices/1-1/"
 #define TRANSPORT "/dev/mtp_usb"
+#define MTP_DEV "/sys/class/misc/mtp_usb/dev"
 #define LINK GADGET "configs/b.1/f1"
 
 static unsigned char object[16384 + 181];
@@ -102,7 +105,6 @@ static void host(int mtp)
 {
 	unsigned char desc[512], data[sizeof(object) + 12];
 	unsigned in = 0, out = 0, intr = 0, intf = 0;
-	char path[64];
 	int fd, n;
 
 	/* Enumeration and SET_CONFIGURATION are asynchronous. */
@@ -131,8 +133,9 @@ static void host(int mtp)
 		}
 	}
 	CHECK(in && out && (intr & USB_DIR_IN));
-	snprintf(path, sizeof(path), "/dev/bus/usb/001/%03d", number(PORT "devnum"));
-	fd = open(path, O_RDWR);
+	CHECK(device_node(PORT "dev", "/dev/usb-host", S_IFCHR) == 0);
+	fd = open("/dev/usb-host", O_RDWR);
+	CHECK(unlink("/dev/usb-host") == 0);
 	CHECK(fd >= 0 && ioctl(fd, USBDEVFS_CLAIMINTERFACE, &intf) == 0);
 	struct usbdevfs_ctrltransfer status = {
 		.bRequestType = USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
@@ -215,6 +218,7 @@ int main(void)
 	CHECK(mkdir(GADGET "functions/mtp.gs0", 0770) == 0);
 	CHECK(mkdir(GADGET "functions/ptp.gs1", 0770) == 0);
 	put(GADGET "functions/mtp.gs0/os_desc/interface.MTP/compatible_id", "MTP");
+	CHECK(device_node(MTP_DEV, TRANSPORT, S_IFCHR) == 0);
 	int fd = open(TRANSPORT, O_RDWR);
 	CHECK(fd >= 0 && open(TRANSPORT, O_RDWR) == -1 && errno == EBUSY);
 	CHECK(ioctl(fd, _IO('M', 99)) == -1 && errno == ENOTTY);
@@ -222,13 +226,17 @@ int main(void)
 	session(fd, GADGET "functions/ptp.gs1", 0);
 	CHECK(rmdir(GADGET "functions/mtp.gs0") == 0);
 	CHECK(rmdir(GADGET "functions/ptp.gs1") == 0);
-	CHECK(access(TRANSPORT, F_OK) == -1 && errno == ENOENT);
+	CHECK(access(MTP_DEV, F_OK) == -1 && errno == ENOENT);
+	CHECK(unlink(TRANSPORT) == 0);
 	CHECK(mkdir(GADGET "functions/mtp.gs0", 0770) == 0);
+	CHECK(device_node(MTP_DEV, TRANSPORT, S_IFCHR) == 0);
 	int fresh = open(TRANSPORT, O_RDWR);
 	CHECK(fresh >= 0 && write(fd, command, sizeof(command)) == -1 && errno == ENODEV);
 	close(fresh);
 	close(fd);
 	CHECK(rmdir(GADGET "functions/mtp.gs0") == 0);
+	CHECK(access(MTP_DEV, F_OK) == -1 && errno == ENOENT);
+	CHECK(unlink(TRANSPORT) == 0);
 	CHECK(rmdir(GADGET "configs/b.1") == 0);
 	printf("%zu-bit MTP/PTP: command, file upload/download, event, USB_STATE, disconnect and rebind passed\n",
 	       sizeof(void *) * 8);

@@ -30,8 +30,9 @@ cp work/lk work/aligned
 printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
 printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
 
-aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static ci/init.c -o work/init
-aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static ci/storage.c -o work/storage
+for program in init storage schedtune; do
+    aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
+done
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -Iport/android/linux/include/uapi \
         ci/memory.c -o "work/memory-$arch"
@@ -44,10 +45,12 @@ nod /dev/console 600 0 0 c 5 1
 dir /adb 755 0 0
 dir /selinux 755 0 0
 dir /sys 755 0 0
+dir /proc 755 0 0
 dir /config 755 0 0
 dir /metadata 755 0 0
 dir /data 755 0 0
 file /storage work/storage 755 0 0
+file /schedtune work/schedtune 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
 file /mtp32 work/mtp-arm-linux-gnueabihf 755 0 0

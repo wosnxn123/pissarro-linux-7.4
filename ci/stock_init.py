@@ -58,7 +58,7 @@ class StockBoot:
 def boot(root, uri=None):
     # Android writes first-stage diagnostics to /dev/kmsg; the default burst
     # limit loses the actual failure after fsck. These flags are VM-only.
-    args = ("console=ttyAMA0 ignore_loglevel printk.devkmsg=on panic=1 oops=panic bootopt=64S3,32N2,64N2 "
+    args = ("console=ttyAMA0 ignore_loglevel printk.devkmsg=on panic=1 panic_on_warn=1 oops=panic bootopt=64S3,32N2,64N2 "
             "buildvariant=user androidboot.hardware=mt6877 androidboot.slot_suffix=_a "
             "androidboot.force_normal_boot=1")
     cmd = ["timeout", "600" if uri else "60", "qemu-system-aarch64", "-machine", "virt,gic-version=3",
@@ -74,6 +74,7 @@ def boot(root, uri=None):
         args += " androidboot.boot_devices=bootdevice"
     cmd += ["-device", "virtio-rng-device", "-append", args]
     started = False
+    warning = False
     stock = StockBoot() if uri else None
     log = Path("work/logs") / ("stock-system.log" if uri else "stock-init.log")
     with log.open("w") as output, subprocess.Popen(
@@ -82,11 +83,18 @@ def boot(root, uri=None):
             for line in vm.stdout:
                 print(line, end="")
                 output.write(line)
-                if any(error in line for error in ("Kernel panic", "WARNING: ", "BUG: ", "Oops:",
+                # Keep the complete backtrace on warnings, not just the first line.
+                if "WARNING: " in line:
+                    warning = True
+                if warning:
+                    continue
+                if any(error in line for error in ("Kernel panic", "BUG: ", "Oops:",
                                                    "First stage mount skipped", "init: Failed to mount required",
                                                    "Failed to verify vbmeta digest", "Top-level vbmeta is disabled",
                                                    "avb_slot_verify failed", "dm-verity device corrupted",
                                                    "Failed to find .fs-verity keyring id", "Failed to setup cgroups",
+                                                   "Optional schedtune cgroup controller is not mounted",
+                                                   "Failed to setup schedtune cgroup", 'comm="kdevtmpfs"',
                                                    "Failed to initialize property area", "SetupMountNamespaces failed")):
                     raise RuntimeError("Stock normal boot failed")
                 if "init first stage started!" in line:
@@ -104,6 +112,8 @@ def boot(root, uri=None):
                             raise RuntimeError(f"Unexpected first-stage fstab or slot: {pending}")
                         print("Stock init reached the normal first-stage partition wait without storage.")
                         return
+            if warning:
+                raise RuntimeError("Kernel warning on stock boot; see the trace above")
             progress = vars(stock) if stock else {"first_stage": started}
             raise RuntimeError(f"Stock init did not reach the required boot stage: {progress}")
         finally:

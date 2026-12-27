@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "device_node.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
@@ -139,7 +140,7 @@ static void check_cgroups(void)
 		const char *controller;
 	} groups[] = {
 		{ "/dev/blkio", "blkio" }, { "/dev/cpuctl", "cpu" },
-		{ "/dev/memcg", "memory" },
+		{ "/dev/memcg", "memory" }, { "/dev/stune", "schedtune" },
 	};
 
 	for (size_t i = 0; i < sizeof(groups) / sizeof(*groups); i++) {
@@ -202,8 +203,13 @@ int main(void)
 	if (uname(&uts) < 0 || strncmp(uts.release, "7.4", 3) || sysconf(_SC_PAGESIZE) != 4096)
 		fail("kernel identification");
 	printf("%s %s; 4 KiB pages\n", uts.release, uts.machine);
-	if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) < 0 ||
-	    mount("sysfs", "/sys", "sysfs", 0, NULL) < 0 ||
+	if (mount("tmpfs", "/dev", "tmpfs", MS_NOSUID, "mode=0755") ||
+	    mount("sysfs", "/sys", "sysfs", 0, NULL) ||
+	    mount("proc", "/proc", "proc", 0, NULL) ||
+	    mkdir("/dev/mapper", 0755) ||
+	    device_node("/sys/class/misc/device-mapper/dev", "/dev/mapper/control", S_IFCHR) ||
+	    device_node("/sys/class/misc/ion/dev", "/dev/ion", S_IFCHR) ||
+	    device_node("/sys/class/misc/ashmem/dev", "/dev/ashmem", S_IFCHR) ||
 	    mkdir("/dev/binderfs", 0755) ||
 	    mount("binder", "/dev/binderfs", "binder", 0, "stats=global") < 0 ||
 	    mount("selinuxfs", "/selinux", "selinuxfs", 0, NULL) < 0 ||
@@ -221,6 +227,7 @@ int main(void)
 	check_program("/storage");
 	check_usb();
 	check_cgroups();
+	check_program("/schedtune");
 	if (access("/selinux/enforce", F_OK))
 		fail("SELinux interface");
 	puts("PASS: Pissarro kernel VM smoke");

@@ -30,7 +30,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     ANDROID_USB_CONFIGFS_UEVENT USB_CONFIGFS_RNDIS USB_CONFIGFS_ACM USB_CONFIGFS_F_MIDI \
     DRM_MEDIATEK DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM DRM_PANFROST \
     MTK_IOMMU RUST ANDROID_BINDER_IPC_RUST BOOT_CONFIG SECURITY_SELINUX TRACEPOINTS EVENT_TRACING \
-    SECCOMP BPF_SYSCALL CGROUPS CPUSETS_V1 MEMCG_V1 UCLAMP_TASK_GROUP FS_ENCRYPTION \
+    SECCOMP BPF_SYSCALL CGROUPS CPUSETS_V1 MEMCG_V1 UCLAMP_TASK_GROUP ANDROID_SCHEDTUNE FS_ENCRYPTION \
     FS_ENCRYPTION_INLINE_CRYPT CRYPTO_AES_ARM64_CE_BLK FS_VERITY DM_VERITY DM_VERITY_FEC DM_DEFAULT_KEY \
     FS_VERITY_BUILTIN_SIGNATURES SYSTEM_DATA_VERIFICATION SYSTEM_TRUSTED_KEYRING \
     BLK_INLINE_ENCRYPTION_FALLBACK DM_USER EFI_PARTITION EXT4_FS EXT4_FS_SECURITY F2FS_FS EROFS_FS ZRAM DMA_SHARED_BUFFER \
@@ -43,9 +43,11 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
 done
 [[ $missing == 0 ]]
 grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
+grep -qx '# CONFIG_DEVTMPFS is not set' "$out/.config"
 # Compile newly ported drivers before the rest of the tree to surface API drift early.
 echo '::group::Build ported drivers'
-make_kernel -k drivers/md/dm-default-key.o drivers/md/dm-user.o drivers/input/touchscreen/goodix_gt9896.o \
+make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
+    drivers/md/dm-default-key.o drivers/md/dm-user.o drivers/input/touchscreen/goodix_gt9896.o \
     drivers/ufs/host/ufs-mediatek.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
     drivers/power/supply/mt6360_charger.o drivers/power/supply/bq27xxx_battery.o \
     drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \

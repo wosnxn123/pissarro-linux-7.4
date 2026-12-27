@@ -14,6 +14,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "device_node.h"
+
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); exit(1); } } while (0)
 #define MIB (1024 * 1024)
 #define DATA_SIZE (256 * MIB)
@@ -73,7 +75,12 @@ static void prepare_disks(void)
 	/* Probe order depends on the virtio-mmio bus numbering. */
 	for (size_t i = 0; i < 3; i++) {
 		unsigned long long bytes;
-		int ro, fd = open(paths[i], O_RDONLY);
+		char attr[32];
+		int ro, fd;
+
+		snprintf(attr, sizeof(attr), "/sys/block/vd%c/dev", (int)('a' + i));
+		CHECK(device_node(attr, paths[i], S_IFBLK) == 0);
+		fd = open(paths[i], O_RDONLY);
 
 		CHECK(fd >= 0 && ioctl(fd, BLKGETSIZE64, &bytes) == 0 && ioctl(fd, BLKROGET, &ro) == 0);
 		if (bytes == 32 * MIB && !ro)
@@ -91,6 +98,7 @@ static void prepare_disks(void)
 	CHECK(mkdir("/metadata/vold", 0700) == 0 && mkdir("/metadata/vold/metadata_encryption", 0700) == 0);
 	CHECK(umount("/metadata") == 0);
 	create_mapper(scratch);
+	CHECK(device_node("/sys/block/dm-0/dev", "/dev/dm-0", S_IFBLK) == 0);
 	int dst = open("/dev/dm-0", O_WRONLY);
 	CHECK(dst >= 0);
 	for (off_t pos = 0; pos < DATA_SIZE; pos += sizeof(buf)) {
