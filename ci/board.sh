@@ -24,28 +24,53 @@ compile_tree() {
 }
 
 compile_tree "$dts/mediatek/pissarro.dts" dist/pissarro.dtbo
-for board in pissarro pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b; do
-    flags=()
+boards=(pissarro pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b)
+compile_tree port/mt6877/pissarro.dts dist/pissarro-base.dtb
+compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0c-0a-base.dtb -DPISSARRO_PANEL_K16_38_0C_0A
+compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0e-0b-base.dtb -DPISSARRO_PANEL_K16_38_0E_0B
+
+# The Xiaomi full OTA is several GiB. Read just the 12020-byte dtbo operation;
+# no stock firmware is placed in dist, diagnostics or Actions caches.
+curl -fsSL --retry 3 --retry-max-time 120 --max-filesize 12020 --range 39202616-39214635 \
+    -o work/stock.dtbo.xz \
+    https://cdnorg.d.miui.com/OS1.0.24.0.TKTCNXM/miui_PISSARRO_OS1.0.24.0.TKTCNXM_77f85b2180_13.0.zip
+python3 ci/dt_table.py
+
+check_board() {
+    local board=$1 tree=$2 active inactive compatible rail infra
     case $board in
         pissarro-k16-38-0c-0a)
-            flags=(-DPISSARRO_PANEL_K16_38_0C_0A)
             active=panel1@0 inactive=panel2@1
             compatible='k16_38_0c_0a_dsc_vdo,lcm' ;;
         pissarro-k16-38-0e-0b)
-            flags=(-DPISSARRO_PANEL_K16_38_0E_0B)
             active=panel2@1 inactive=panel1@0
             compatible='k16_38_0e_0b_dsc_vdo,lcm' ;;
     esac
-    compile_tree port/mt6877/pissarro.dts "dist/$board-base.dtb" "${flags[@]}"
-    tree="dist/$board.dtb"
-    fdtoverlay -i "dist/$board-base.dtb" -o "$tree" dist/pissarro.dtbo
     expect() {
         local actual
         actual=$(fdtget -t "$1" "$tree" "$2" "$3")
         [[ $actual == "$4" ]] || { echo "$board: $2 $3: '$actual', expected '$4'" >&2; exit 1; }
     }
     expect s /sleep@10006000 compatible mediatek,sleep
-    expect s /ufshci@11270000 compatible 'mediatek,mt6877-ufshci mediatek,mt8183-ufshci'
+    expect s / compatible 'xiaomi,pissarro mediatek,mt6877 mediatek,MT6877'
+    infra=$(fdtget -t i "$tree" /syscon@10001000 phandle)
+    expect i /syscon@10001000 '#reset-cells' 1
+    expect s /ufshci@11270000 compatible mediatek,mt6877-ufshci
+    expect x /ufshci@11270000 reg '0 11270000 0 2300'
+    expect s /ufshci@11270000 clock-names 'ufs-clk ufs-unipro-clk ufs-mp-clk ufs-crypto-clk'
+    expect i /ufshci@11270000 clocks "$infra 49 $infra 43 $infra 44 $infra 50"
+    expect i /ufshci@11270000 freq-table-hz '0 0 0 0 0 0 0 0'
+    expect i /ufshci@11270000 resets "$infra 0 $infra 1 $infra 2"
+    expect s /ufshci@11270000 reset-names 'hci_rst unipro_rst crypto_rst'
+    expect i /ufshci@11270000 lanes-per-direction 2
+    expect i /ufshci@11270000 limit-hs-gear 4
+    expect i /ufshci@11270000 mediatek,auto-hibern8-timer 10
+    expect i /ufshci@11270000 mediatek,rpm-autosuspend-delay 2000
+    expect x /ufs_mphy@11fa0000 reg '0 11fa0000 0 c000'
+    if fdtget "$tree" /ufshci@11270000 phys 2>/dev/null; then
+        echo 'Unexpected M-PHY override; MT6877 uses LK handoff' >&2
+        exit 1
+    fi
     expect s /mtu3_0@11201000 dr_mode peripheral
     expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
     expect s /i2c0@11e00000/i2c-bus/touchscreen@5d compatible goodix,gt9896
@@ -65,5 +90,12 @@ for board in pissarro pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b; do
         expect i "/dsi@14013000/$active" vci-supply "$rail"
         expect s /m4u@14016000 compatible mediatek,mt6877-iommu-mm
     fi
-    echo "$board: Rely overlay applied, board bindings present"
+}
+
+for board in "${boards[@]}"; do
+    fdtoverlay -i "work/$board-base.dtb" -o "dist/$board.dtb" dist/pissarro.dtbo
+    check_board "$board" "dist/$board.dtb"
+    fdtoverlay -i "work/$board-base.dtb" -o "work/$board-stock.dtb" work/stock.dtbo
+    check_board "$board" "work/$board-stock.dtb"
+    echo "$board: LK table + Rely and stock OS1.0.24.0.TKTCNXM overlays verified"
 done

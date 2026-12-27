@@ -11,6 +11,7 @@
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/leds.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -32,6 +33,7 @@ struct k16_panel {
 	struct gpio_desc *vddi;
 	struct regulator *vci;
 	struct backlight_device *backlight;
+	struct led_classdev lcd_led;
 	struct mutex lock; /* Serialize DCS power transitions with brightness. */
 	bool vci_enabled;
 	bool prepared;
@@ -377,6 +379,21 @@ static const struct backlight_ops k16_backlight_ops = {
 	.update_status = k16_backlight_update,
 };
 
+/* Xiaomi's lights HAL uses /sys/class/leds/lcd-backlight, also at 11 bits. */
+static int k16_led_set(struct led_classdev *led, enum led_brightness brightness)
+{
+	struct k16_panel *ctx = container_of(led, struct k16_panel, lcd_led);
+
+	return backlight_device_set_brightness(ctx->backlight, brightness);
+}
+
+static enum led_brightness k16_led_get(struct led_classdev *led)
+{
+	struct k16_panel *ctx = container_of(led, struct k16_panel, lcd_led);
+
+	return READ_ONCE(ctx->backlight->props.brightness);
+}
+
 static void k16_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
 {
 	struct k16_panel *ctx = to_k16(bridge);
@@ -479,6 +496,15 @@ static int k16_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->backlight))
 		return dev_err_probe(dev, PTR_ERR(ctx->backlight), "backlight registration failed\n");
 
+	ctx->lcd_led.name = "lcd-backlight";
+	ctx->lcd_led.max_brightness = props.max_brightness;
+	ctx->lcd_led.brightness = props.brightness;
+	ctx->lcd_led.brightness_get = k16_led_get;
+	ctx->lcd_led.brightness_set_blocking = k16_led_set;
+	ret = devm_led_classdev_register(dev, &ctx->lcd_led);
+	if (ret)
+		return dev_err_probe(dev, ret, "lcd-backlight registration failed\n");
+
 	ctx->dsc = (struct drm_dsc_config) {
 		.dsc_version_major = 1,
 		.dsc_version_minor = 1,
@@ -503,6 +529,7 @@ static int k16_probe(struct mipi_dsi_device *dsi)
 	if (ret)
 		return ret;
 
+	mipi_dsi_set_drvdata(dsi, ctx);
 	dsi->dsc = &ctx->dsc;
 	ret = mipi_dsi_attach(dsi);
 	if (ret)
@@ -512,6 +539,11 @@ static int k16_probe(struct mipi_dsi_device *dsi)
 
 static void k16_remove(struct mipi_dsi_device *dsi)
 {
+	struct k16_panel *ctx = mipi_dsi_get_drvdata(dsi);
+
+	mutex_lock(&ctx->lock);
+	ctx->enabled = false;
+	mutex_unlock(&ctx->lock);
 	if (dsi->attached)
 		mipi_dsi_detach(dsi);
 	dsi->dsc = NULL;

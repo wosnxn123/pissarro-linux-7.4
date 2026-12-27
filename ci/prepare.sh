@@ -19,7 +19,7 @@ apply_patch() {
 
 # Never use a board DTS or the complete series from another handset.
 shopt -s nullglob
-for component in mt6877 android touch display; do
+for component in mt6877 android touch display usb; do
     dir="$PWD/port/$component"
     if [[ -e $dir/series ]]; then
         while read -r source number filter; do

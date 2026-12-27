@@ -10,6 +10,7 @@
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -91,7 +92,7 @@ static void check_cgroups(void)
 	puts("Android cgroup controllers mounted");
 }
 
-static void check_memory(const char *program)
+static void check_program(const char *program)
 {
 	int status;
 	pid_t pid = fork();
@@ -112,12 +113,19 @@ static void check_memory(const char *program)
 
 static void check_usb(void)
 {
+	int fd = open("/dummy_hcd.ko", O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0 || syscall(SYS_finit_module, fd, "", 0))
+		fail("USB virtual host and gadget");
+	close(fd);
 	if (mkdir("/config/usb_gadget/g1", 0770) ||
 	    mkdir("/config/usb_gadget/g1/functions/ffs.adb", 0770) ||
 	    mount("adb", "/adb", "functionfs", 0, "uid=2000,gid=2000") ||
 	    access("/adb/ep0", F_OK))
 		fail("ADB FunctionFS");
 	puts("ADB FunctionFS control endpoint ready");
+	check_program("/mtp64");
+	check_program("/mtp32");
 }
 
 int main(void)
@@ -129,6 +137,7 @@ int main(void)
 		fail("kernel identification");
 	printf("%s %s; 4 KiB pages\n", uts.release, uts.machine);
 	if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) < 0 ||
+	    mount("sysfs", "/sys", "sysfs", 0, NULL) < 0 ||
 	    mkdir("/dev/binderfs", 0755) ||
 	    mount("binder", "/dev/binderfs", "binder", 0, "stats=global") < 0 ||
 	    mount("selinuxfs", "/selinux", "selinuxfs", 0, NULL) < 0 ||
@@ -138,8 +147,9 @@ int main(void)
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
-	check_memory("/memory64");
-	check_memory("/memory32");
+	check_program("/memory64");
+	check_program("/memory32");
+	check_program("/storage");
 	check_usb();
 	check_cgroups();
 	if (access("/selinux/enforce", F_OK))

@@ -14,7 +14,7 @@ diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
 +	tristate "Xiaomi K16 AMOLED DSI panel"
 +	depends on OF && GPIOLIB && REGULATOR
 +	depends on DRM_MIPI_DSI && DRM_BRIDGE
-+	depends on BACKLIGHT_CLASS_DEVICE
++	depends on BACKLIGHT_CLASS_DEVICE && LEDS_CLASS
 +	help
 +	  Enable the 1080x2400 DSC panels fitted to Xiaomi pissarro.
 +	  Select either 38-0C-0A or 38-0E-0B in the board device tree.

@@ -129,26 +129,7 @@
 	};
 };
 
-&{/ufs_mphy@11fa0000} {
-	compatible = "mediatek,mt6877-ufsphy", "mediatek,mt8183-ufsphy";
-	clocks = <&infracfg_ao_clk CLK_IFRAO_UNIPRO_SYSCLK>,
-		 <&infracfg_ao_clk CLK_IFRAO_UFS_MP_SAP_BCLK>;
-	clock-names = "unipro", "mp";
-	#phy-cells = <0>;
-};
-&ufshci {
-	compatible = "mediatek,mt6877-ufshci", "mediatek,mt8183-ufshci";
-	phys = <&{/ufs_mphy@11fa0000}>;
-	clocks = <&infracfg_ao_clk CLK_IFRAO_UFS>,
-		 <&infracfg_ao_clk CLK_IFRAO_AES_UFSFDE>;
-	clock-names = "ufs", "ufs-crypto";
-	freq-table-hz = <0 0>, <0 0>;
-	resets = <&infracfg_ao_clk 0>, <&infracfg_ao_clk 1>, <&infracfg_ao_clk 2>;
-	reset-names = "hci_rst", "unipro_rst", "crypto_rst";
-	vcc-supply = <&vemc>;
-	mediatek,ufs-disable-mcq;
-	status = "okay";
-};
+#include "ufs.dtsi"
 
 /* The stock overlay adds a non-PHY child to usb0phy; the generic T-PHY
  * driver iterates all its children. Keep that path separate for LK. */

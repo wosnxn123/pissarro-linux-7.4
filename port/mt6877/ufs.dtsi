@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * LK sets up the M-PHY. Rely maps /ufs_mphy@11fa0000 but leaves its
+ * analog registers alone. Keep the four named gates on the host in the
+ * same order as Rely's clock-names and freq-table-hz. The two trailing
+ * clocks in mt6877.dts have no corresponding names or frequencies.
+ */
+&ufshci {
+	compatible = "mediatek,mt6877-ufshci";
+	clocks = <&infracfg_ao_clk CLK_IFRAO_UFS>,
+		 <&infracfg_ao_clk CLK_IFRAO_UNIPRO_SYSCLK>,
+		 <&infracfg_ao_clk CLK_IFRAO_UFS_MP_SAP_BCLK>,
+		 <&infracfg_ao_clk CLK_IFRAO_AES_UFSFDE>;
+	resets = <&infracfg_ao_clk 0>, <&infracfg_ao_clk 1>, <&infracfg_ao_clk 2>;
+	reset-names = "hci_rst", "unipro_rst", "crypto_rst";
+	vcc-supply = <&vemc>;
+	mediatek,ufs-disable-mcq;
+	limit-hs-gear = <4>;
+	status = "okay";
+};

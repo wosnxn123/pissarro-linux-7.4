@@ -1,0 +1,401 @@
+Subject: [PATCH] ufs: mediatek: preserve MT6877 boot firmware handoff on pissarro
+
+Rely's MT6877 ufs-mtk-platform.c uses the controller's XOUFS request
+and ACK at 0x144, with a single SiP notification before request or
+after release. Its ufs-mtk.c leaves the M-PHY set up by LK and takes
+the UniPro and MP gates along with the two HCI gates. The MT8183 PHY
+would instead force PLL, CDR, squelch and DIFZ bits on power changes.
+Use the older 0x20 debug selector for Hibern8 status. Keep the stock
+clock-gating margin and Samsung PA_TActivate exception. Do not request
+VSx or SRAM power transitions for which Rely has no SiP contract.
+
+Match Rely's HCE sequence: HCI-only pulse with 100 us after release,
+adding the crypto and UniPro resets on controller enable timeout (see
+ufshcd.c). Leave the device reset, DMA capability check and inline
+crypto implementation to the upstream stack.
+
+Android expects a platform device named bootdevice. Supply that name
+before registration for this board and address only, rather than
+renaming a registered device and invalidating existing name pointers.
+
+--- a/drivers/of/platform.c
++++ b/drivers/of/platform.c
+@@ -498,8 +498,15 @@
+ 	{}
+ };
+ 
++/* Stock Android uses /dev/block/platform/bootdevice/by-name on pissarro. */
++static const struct of_dev_auxdata pissarro_auxdata[] __initconst = {
++	OF_DEV_AUXDATA("mediatek,mt6877-ufshci", 0x11270000, "bootdevice", NULL),
++	{}
++};
++
+ static int __init of_platform_default_populate_init(void)
+ {
++	const struct of_dev_auxdata *lookup = NULL;
+ 	struct device_node *node, *reserved;
+ 
+ 	device_links_supplier_sync_state_pause();
+@@ -596,7 +603,9 @@
+ 		}
+ 
+ 		/* Populate everything else. */
+-		of_platform_default_populate(NULL, NULL, NULL);
++		if (of_machine_is_compatible("xiaomi,pissarro"))
++			lookup = pissarro_auxdata;
++		of_platform_default_populate(NULL, lookup, NULL);
+ 	}
+ 
+ 	return 0;
+--- a/drivers/ufs/host/ufs-mediatek.h
++++ b/drivers/ufs/host/ufs-mediatek.h
+@@ -184,6 +184,8 @@
+ 	struct ufs_mtk_clk mclk;
+ 	struct ufs_mtk_hw_ver hw_ver;
+ 	enum ufs_mtk_host_caps caps;
++	bool mt6877;
++	bool hce_retry;
+ 	bool mphy_powered_on;
+ 	bool unipro_lpm;
+ 	bool ref_clk_enabled;
+--- a/drivers/ufs/host/ufs-mediatek.c
++++ b/drivers/ufs/host/ufs-mediatek.c
+@@ -49,6 +49,7 @@
+ };
+ 
+ static const struct of_device_id ufs_mtk_of_match[] = {
++	{ .compatible = "mediatek,mt6877-ufshci" },
+ 	{ .compatible = "mediatek,mt8183-ufshci" },
+ 	{ .compatible = "mediatek,mt8195-ufshci" },
+ 	{},
+@@ -205,6 +206,24 @@
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 	struct arm_smccc_res res;
+ 
++	/* MT6877: leave UniPro and the crypto engine alone unless HCE timed out. */
++	if (host->mt6877) {
++		reset_control_assert(host->hci_reset);
++		if (host->hce_retry) {
++			reset_control_assert(host->crypto_reset);
++			reset_control_assert(host->unipro_reset);
++		}
++		usleep_range(100, 110);
++		reset_control_deassert(host->hci_reset);
++		if (host->hce_retry) {
++			reset_control_deassert(host->crypto_reset);
++			reset_control_deassert(host->unipro_reset);
++		}
++		usleep_range(100, 110);
++		host->hce_retry = true;
++		return;
++	}
++
+ 	reset_control_assert(host->hci_reset);
+ 	reset_control_assert(host->crypto_reset);
+ 	reset_control_assert(host->unipro_reset);
+@@ -234,6 +253,21 @@
+ 	}
+ }
+ 
++static int ufs_mtk_mt6877_init_reset(struct ufs_mtk_host *host)
++{
++	struct device *dev = host->hba->dev;
++
++	/* All three infracfg_ao lines are required, including for recovery. */
++	host->hci_reset = devm_reset_control_get_exclusive(dev, "hci_rst");
++	if (IS_ERR(host->hci_reset))
++		return PTR_ERR(host->hci_reset);
++	host->unipro_reset = devm_reset_control_get_exclusive(dev, "unipro_rst");
++	if (IS_ERR(host->unipro_reset))
++		return PTR_ERR(host->unipro_reset);
++	host->crypto_reset = devm_reset_control_get_exclusive(dev, "crypto_rst");
++	return PTR_ERR_OR_ZERO(host->crypto_reset);
++}
++
+ static void ufs_mtk_init_reset(struct ufs_hba *hba)
+ {
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+@@ -253,12 +287,16 @@
+ {
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 
++	/* The core repeats PRE_CHANGE on timeout; only success gets POST_CHANGE. */
++	if (host->mt6877 && status == POST_CHANGE)
++		host->hce_retry = false;
++
+ 	if (status == PRE_CHANGE) {
+ 		if (host->unipro_lpm) {
+ 			hba->vps->hba_enable_delay_us = 0;
+ 		} else {
+ 			hba->vps->hba_enable_delay_us = 600;
+ 			ufs_mtk_host_reset(hba);
+ 		}
+ 
+ 		if (hba->caps & UFSHCD_CAP_CRYPTO)
+@@ -271,6 +309,10 @@
+ 			hba->ahit = 0;
+ 		}
+ 
++		/* MT6877 uses XOUFS_REQ/ACK at 0x144, not this CLK_CG override. */
++		if (host->mt6877)
++			return 0;
++
+ 		/*
+ 		 * Turn on CLK_CG early to bypass abnormal ERR_CHK signal
+ 		 * to prevent host hang issue
+@@ -337,17 +379,30 @@
+ 	return err;
+ }
+ 
++static void ufs_mtk_ref_clk_event(struct ufs_mtk_host *host, bool on,
++				  enum ufs_notify_change_status stage)
++{
++	struct arm_smccc_res res;
++
++	if (host->mt6877) {
++		/* Stock SiP takes just the state: before request, after release. */
++		if ((on && stage == PRE_CHANGE) || (!on && stage == POST_CHANGE))
++			ufs_mtk_smc(UFS_MTK_SIP_REF_CLK_NOTIFICATION, &res, on);
++	} else {
++		ufs_mtk_ref_clk_notify(on, stage, res);
++	}
++}
++
+ static int ufs_mtk_setup_ref_clk(struct ufs_hba *hba, bool on)
+ {
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+-	struct arm_smccc_res res;
+ 	ktime_t timeout, time_checked;
+ 	u32 value;
+ 
+ 	if (host->ref_clk_enabled == on)
+ 		return 0;
+ 
+-	ufs_mtk_ref_clk_notify(on, PRE_CHANGE, res);
++	ufs_mtk_ref_clk_event(host, on, PRE_CHANGE);
+ 
+ 	if (on) {
+ 		ufshcd_writel(hba, REFCLK_REQUEST, REG_UFS_REFCLK_CTRL);
+@@ -378,18 +433,18 @@
+ 	 * set ref_clk_enabled directly.(keep DIFN disable, keep resource)
+ 	 */
+ 	if (on)
+-		ufs_mtk_ref_clk_notify(false, POST_CHANGE, res);
++		ufs_mtk_ref_clk_event(host, false, POST_CHANGE);
+ 	else
+ 		host->ref_clk_enabled = false;
+ 
+ 	return -ETIMEDOUT;
+ 
+ out:
+ 	host->ref_clk_enabled = on;
+ 	if (on)
+ 		ufshcd_delay_us(host->ref_clk_ungating_wait_us, 10);
+ 
+-	ufs_mtk_ref_clk_notify(on, POST_CHANGE, res);
++	ufs_mtk_ref_clk_event(host, on, POST_CHANGE);
+ 
+ 	return 0;
+ }
+@@ -748,10 +803,14 @@
+ 	ufs_mtk_boost_crypt(hba, scale_up);
+ }
+ 
+-static void ufs_mtk_pwr_ctrl(struct ufs_hba *hba, bool on)
++static int ufs_mtk_pwr_ctrl(struct ufs_hba *hba, bool on)
+ {
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 
++	/* The core owns all four gates on MT6877; propagate XOUFS timeouts. */
++	if (host->mt6877)
++		return ufs_mtk_setup_ref_clk(hba, on);
++
+ 	if (on) {
+ 		phy_power_on(host->mphy);
+ 		ufs_mtk_setup_ref_clk(hba, on);
+@@ -763,6 +822,7 @@
+ 		ufs_mtk_setup_ref_clk(hba, on);
+ 		phy_power_off(host->mphy);
+ 	}
++	return 0;
+ }
+ 
+ static void ufs_mtk_mcq_disable_irq(struct ufs_hba *hba)
+@@ -846,5 +906,5 @@
+ 		}
+ 
+ 		if (clk_pwr_off) {
+-			ufs_mtk_pwr_ctrl(hba, false);
++			ret = ufs_mtk_pwr_ctrl(hba, false);
+ 		} else {
+@@ -855,7 +915,7 @@
+ 		}
+ 		ufs_mtk_mcq_disable_irq(hba);
+ 	} else if (on && status == POST_CHANGE) {
+-		ufs_mtk_pwr_ctrl(hba, true);
++		ret = ufs_mtk_pwr_ctrl(hba, true);
+ 		ufs_mtk_mcq_enable_irq(hba);
+ 	}
+ 
+@@ -1131,5 +1191,6 @@
+ static void ufs_mtk_setup_clk_gating(struct ufs_hba *hba)
+ {
++	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 	unsigned long flags;
+ 	u32 ah_ms = 10;
+ 	u32 ah_scale, ah_timer;
+@@ -1146,15 +1207,26 @@
+ 		}
+ 
+ 		spin_lock_irqsave(&hba->host->host_lock, flags);
+-		hba->clk_gating.delay_ms = max(ah_ms, 10U);
++		/* Allow the same 5 ms after auto-Hibern8 as the MT6877 BSP. */
++		hba->clk_gating.delay_ms = host->mt6877 ? ah_ms + 5 : max(ah_ms, 10U);
+ 		spin_unlock_irqrestore(&hba->host->host_lock, flags);
+ 	}
+ }
+ 
+ static void ufs_mtk_fix_ahit(struct ufs_hba *hba)
+ {
++	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
++	u32 ah_ms;
+ 	unsigned int us;
+ 
++	if (host->mt6877 &&
++	    !of_property_read_u32(hba->dev->of_node, "mediatek,auto-hibern8-timer", &ah_ms)) {
++		if (ufshcd_is_auto_hibern8_supported(hba))
++			hba->ahit = ufshcd_us_to_ahit(ah_ms * USEC_PER_MSEC);
++		ufs_mtk_setup_clk_gating(hba);
++		return;
++	}
++
+ 	if (ufshcd_is_auto_hibern8_supported(hba)) {
+ 		switch (hba->dev_info.wmanufacturerid) {
+ 		case UFS_VENDOR_SAMSUNG:
+@@ -1262,13 +1334,19 @@
+ 	/* Initialize host capability */
+ 	ufs_mtk_init_host_caps(hba);
+ 
+ 	ufs_mtk_init_mcq_irq(hba);
+ 
+-	err = ufs_mtk_bind_mphy(hba);
+-	if (err)
+-		goto out_variant_clear;
+-
+-	ufs_mtk_init_reset(hba);
++	host->mt6877 = of_device_is_compatible(dev->of_node, "mediatek,mt6877-ufshci");
++	if (host->mt6877) {
++		err = ufs_mtk_mt6877_init_reset(host);
++		if (err)
++			goto out_variant_clear;
++	} else {
++		err = ufs_mtk_bind_mphy(hba);
++		if (err)
++			goto out_variant_clear;
++		ufs_mtk_init_reset(hba);
++	}
+ 
+ 	/* backup mphy setting if mphy can reset */
+ 	if (host->mphy_reset)
+@@ -1291,7 +1369,13 @@
+ 	host->clk_scale_up = true; /* default is max freq */
+ 
+ 	/* Set runtime pm delay to replace default */
+ 	shost->rpm_autosuspend_delay = MTK_RPM_AUTOSUSPEND_DELAY_MS;
++	if (host->mt6877) {
++		u32 delay;
++
++		if (!of_property_read_u32(dev->of_node, "mediatek,rpm-autosuspend-delay", &delay))
++			shost->rpm_autosuspend_delay = delay;
++	}
+ 
+ 	hba->quirks |= UFSHCI_QUIRK_SKIP_MANUAL_WB_FLUSH_CTRL;
+ 
+@@ -1309,6 +1393,18 @@
+ 
+ 	ufs_mtk_init_clocks(hba);
+ 
++	if (host->mt6877) {
++		/*
++		 * Rely uses DEBUG_SEL=0x20 and PROBE[31:28]. Do not infer
++		 * modern features from the old HW_VER encoding. LK already
++		 * enabled XOUFS and initialized the M-PHY; the core has
++		 * enabled the UniPro and MP gates along with the HCI gates.
++		 */
++		host->legacy_ip_ver = true;
++		host->ref_clk_enabled = true;
++		return 0;
++	}
++
+ 	/*
+ 	 * ufshcd_vops_init() is invoked after
+ 	 * ufshcd_setup_clock(true) in ufshcd_hba_init() thus
+@@ -1357,6 +1453,8 @@
+ 	ufshcd_init_host_params(&host_params);
+ 	host_params.hs_rx_gear = UFS_HS_G5;
+ 	host_params.hs_tx_gear = UFS_HS_G5;
++	if (of_device_is_compatible(hba->dev->of_node, "mediatek,mt6877-ufshci"))
++		ufshcd_parse_gear_limits(hba, &host_params);
+ 
+ 	if (dev_max_params->pwr_rx == SLOW_MODE ||
+ 	    dev_max_params->pwr_tx == SLOW_MODE)
+@@ -1797,7 +1895,12 @@
+ static void ufs_mtk_dev_vreg_set_lpm(struct ufs_hba *hba, bool lpm)
+ {
++	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 	bool skip_vccqx = false;
+ 
++	/* MT6877 has fixed VCC and external VCCQ2, not SiP VSx control. */
++	if (host->mt6877)
++		return;
++
+ 	/* Prevent entering LPM when device is still active */
+ 	if (lpm && ufshcd_is_ufs_dev_active(hba))
+ 		return;
+@@ -1863,7 +1966,8 @@
+ 	if (ufshcd_is_link_off(hba))
+ 		ufs_mtk_device_reset_ctrl(0, res);
+ 
+-	ufs_mtk_sram_pwr_ctrl(false, res);
++	if (!host->mt6877)
++		ufs_mtk_sram_pwr_ctrl(false, res);
+ 
+ 	/* Release pm_qos/clk if in scale-up mode during suspend */
+ 	if (ufshcd_is_clkscaling_supported(hba) && (host->clk_scale_up)) {
+@@ -1894,7 +1998,8 @@
+ 	if (hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL)
+ 		ufs_mtk_dev_vreg_set_lpm(hba, false);
+ 
+-	ufs_mtk_sram_pwr_ctrl(true, res);
++	if (!host->mt6877)
++		ufs_mtk_sram_pwr_ctrl(true, res);
+ 
+ 	err = ufs_mtk_mphy_power_on(hba, true);
+ 	if (err)
+@@ -1954,5 +2059,6 @@
+ static int ufs_mtk_apply_dev_quirks(struct ufs_hba *hba)
+ {
++	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 	struct ufs_dev_info *dev_info = &hba->dev_info;
+ 	u16 mid = dev_info->wmanufacturerid;
+ 	unsigned int cpu;
+@@ -1963,7 +2069,9 @@
+ 	}
+ 
+ 	if (mid == UFS_VENDOR_SAMSUNG) {
+-		ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TACTIVATE), 6);
++		/* MT6877 keeps the negotiated host PA_TActivate on Samsung. */
++		if (!host->mt6877)
++			ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TACTIVATE), 6);
+ 		ufshcd_dme_set(hba, UIC_ARG_MIB(PA_HIBERN8TIME), 10);
+ 	} else if (mid == UFS_VENDOR_MICRON) {
+ 		/* Only for the host which have TX skew issue */
+@@ -2411,4 +2519,8 @@
+ 	struct ufs_hba *hba;
+ 	struct ufs_mtk_host *host;
+ 
++	/* No external PHY provider or ti,syscon-reset on MT6877. */
++	if (of_device_is_compatible(dev->of_node, "mediatek,mt6877-ufshci"))
++		return ufshcd_pltfrm_init(pdev, &ufs_hba_mtk_vops);
++
+ 	reset_node = of_find_compatible_node(NULL, NULL,

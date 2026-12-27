@@ -1,0 +1,44 @@
+Subject: [PATCH] usb: gadget: build the Android MTP and PTP configfs functions
+
+Both functions use the same /dev/mtp_usb transport. Build and register
+both together, including when libcomposite is modular.
+
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -189,6 +189,10 @@
+ config USB_F_MASS_STORAGE
+ 	tristate
+ 
++config USB_F_MTP
++	tristate
++	default USB_CONFIGFS if USB_CONFIGFS_F_MTP
++
+ config USB_F_FS
+ 	select DMA_SHARED_BUFFER
+ 	tristate
+@@ -366,6 +370,14 @@
+ 	  test software, like the "usbtest" driver, to put your hardware
+ 	  and its driver through a basic set of functional tests.
+ 
++config USB_CONFIGFS_F_MTP
++	bool "Android Media Transfer Protocol and Picture Transfer Protocol"
++	depends on USB_CONFIGFS
++	help
++	  Provide the mtp and ptp configfs functions for Android's legacy
++	  media server. They share the /dev/mtp_usb interface, so bind
++	  only one at a time. The protocol server runs in userspace.
++
+ config USB_CONFIGFS_F_FS
+ 	bool "Function filesystem (FunctionFS)"
+ 	depends on USB_CONFIGFS
+--- a/drivers/usb/gadget/function/Makefile
++++ b/drivers/usb/gadget/function/Makefile
+@@ -31,6 +31,8 @@
+ obj-$(CONFIG_USB_F_RNDIS)	+= usb_f_rndis.o
+ usb_f_mass_storage-y		:= f_mass_storage.o storage_common.o
+ obj-$(CONFIG_USB_F_MASS_STORAGE)+= usb_f_mass_storage.o
++usb_f_mtp-y			:= f_mtp.o
++obj-$(CONFIG_USB_F_MTP)		+= usb_f_mtp.o
+ usb_f_fs-y			:= f_fs.o
+ obj-$(CONFIG_USB_F_FS)		+= usb_f_fs.o
+ obj-$(CONFIG_USB_U_AUDIO)	+= u_audio.o
