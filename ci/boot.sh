@@ -23,9 +23,16 @@ cp work/lk work/aligned
 printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
 printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
 
-for program in init storage schedtune network uidstats blkio ram; do
+for program in init storage schedtune network uidstats blkio ram md1; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
+cat > work/md1.list <<EOF
+dir /dev 755 0 0
+nod /dev/console 600 0 0 c 5 1
+dir /sys 755 0 0
+file /md1 work/md1 755 0 0
+EOF
+work/out/scripts/gen_init_cpio work/md1.list > work/md1.cpio
 rely_gpu=work/sources/rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-r32p1/drivers/gpu/arm/midgard
 mkdir -p work/drm-headers/{drm,linux}
 cp work/linux/include/uapi/drm/{drm,drm_mode,drm_fourcc,mediatek_drm}.h work/drm-headers/drm/

@@ -81,7 +81,7 @@ jobs:
         run: bash ci/kernel.sh
       - name: Test CMA, reset, LK layouts, M4U, Android, 32/64-bit HWC flips and ALSA PCM loopback
         run: bash ci/boot.sh
-      - name: Check Xiaomi radio firmware, boot v2, AVB, mounts, SELinux, ueventd, Binder and ZRAM
+      - name: Check LK MD1 handoff, Xiaomi radio firmware, boot v2, AVB, mounts, SELinux, ueventd, Binder and ZRAM
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
         timeout-minutes: 17
         run: |

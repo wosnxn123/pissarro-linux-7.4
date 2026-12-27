@@ -50,6 +50,27 @@ check_board() {
     expect s /scp@10500000 compatible mediatek,scp
     expect s /adsp_common@10800000 compatible mediatek,adsp_common
     expect s /adsp_core0@10820000 compatible mediatek,adsp_core_0
+    # LK locates the MD1 HIF at this path and inserts ccci,modem_info_v2
+    # at boot. The base and overlays must never supply stale boot addresses.
+    expect s /mddriver compatible mediatek,mddriver
+    expect i /mddriver mediatek,mdhif_type 6
+    expect i /mddriver mediatek,md_id 0
+    expect x /mddriver reg '0 10209000 0 1000 0 1020a000 0 1000'
+    expect i /mddriver interrupts '0 110 1 0 238 4 0 239 4'
+    expect x /dpmaif@10014000 reg '0 10014000 0 1000 0 1022d000 0 1000 0 1022c000 0 1000 0 1022e000 0 1000'
+    expect i /dpmaif@10014000 interrupts '0 253 4'
+    expect i /dpmaif@10014000 mediatek,dpmaif_capability 14
+    expect i /amms_control interrupts '0 295 1'
+    expect i /md1_sim1_hot_plug_eint interrupts '0 8'
+    expect i /md1_sim1_hot_plug_eint debounce '0 50000'
+    expect i /md1_sim1_hot_plug_eint src_pin '0 1'
+    expect i /md1_sim2_hot_plug_eint interrupts '1 8'
+    expect i /md1_sim2_hot_plug_eint debounce '1 50000'
+    expect i /md1_sim2_hot_plug_eint src_pin '1 2'
+    if fdtget "$tree" /chosen ccci,modem_info_v2 &>/dev/null; then
+        echo 'Unexpected fixed modem boot tag' >&2
+        exit 1
+    fi
     expect s / compatible 'xiaomi,pissarro mediatek,mt6877 mediatek,MT6877'
     infra=$(fdtget -t i "$tree" /syscon@10001000 phandle)
     expect i /syscon@10001000 '#reset-cells' 1

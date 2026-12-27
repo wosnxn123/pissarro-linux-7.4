@@ -1,0 +1,25 @@
+--- a/drivers/soc/mediatek/Kconfig
++++ b/drivers/soc/mediatek/Kconfig
+@@ -5,6 +5,14 @@
+ menu "MediaTek SoC drivers"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+ 
++config MT6877_MD1_HANDOFF
++	bool "MT6877 LK modem image handoff"
++	depends on ARM64 && OF_RESERVED_MEM && SYSFS
++	help
++	  Check the bootloader's CCCI v2/v3 tag area, MT6877 MD1 v6 image
++	  header and AP/MD memory bounds. Report the bootloader load result
++	  via /sys/kernel/ccci/lk_md. This does not power up the modem.
++
+ config MT6877_ZMC
+ 	bool "MT6877 private movable memory pool"
+ 	depends on CMA && OF_EARLY_FLATTREE && OF_RESERVED_MEM
+--- a/drivers/soc/mediatek/Makefile
++++ b/drivers/soc/mediatek/Makefile
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_MT6877_MD1_HANDOFF) += mt6877-md1.o
+ obj-$(CONFIG_MT6877_ZMC) += mt6877-zmc.o
+ obj-$(CONFIG_MT6877_BOOTINFO) += mt6877-bootinfo.o
+ obj-$(CONFIG_MTK_CMDQ) += mtk-cmdq-helper.o

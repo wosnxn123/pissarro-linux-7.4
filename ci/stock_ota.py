@@ -11,6 +11,7 @@ from struct import pack, unpack_from
 import subprocess
 
 from dt_table import check_digest
+from md1 import check_md1
 from stock_boot import check_boot_images
 from update_metadata_pb2 import DeltaArchiveManifest
 
@@ -141,6 +142,14 @@ def check_radio(disk, vendor):
 
 def prepare(root):
     parts = partitions()
+    # Authenticate just the operation containing the end of md1rom. Never
+    # attach the modem partition to a guest or put it in the build artifacts.
+    tail = parts["md1img"].operations[15]
+    extent, = tail.dst_extents
+    if (extent.start_block, extent.num_blocks) != (7680, 512):
+        raise ValueError("unexpected MD1 image extent")
+    check_md1(root, chunk(PAYLOAD + MANIFEST_SIZE + tail.data_offset, tail.data_length,
+                          tail.data_sha256_hash.hex(), tail.type, extent.num_blocks * 4096))
     sizes = {p: parts[p].new_partition_info.size for p in LOGICAL + PHYSICAL}
     relative = {}
     total = MIB

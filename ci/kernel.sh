@@ -21,7 +21,7 @@ sort "$out/.config" > work/config-actual
 comm -23 work/config-wanted work/config-actual | tee work/logs/config-delta
 missing=0
 for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK_DEV_INITRD \
-    ARCH_MEDIATEK MT6877_BOOTINFO COMMON_CLK_MT6877 COMMON_CLK_MT6877_IMP_IIC_WRAP PINCTRL_MT6877 MTK_PMIC_WRAP \
+    ARCH_MEDIATEK MT6877_BOOTINFO MT6877_MD1_HANDOFF COMMON_CLK_MT6877 COMMON_CLK_MT6877_IMP_IIC_WRAP PINCTRL_MT6877 MTK_PMIC_WRAP \
     OF_RESERVED_MEM CMA DMA_CMA DMABUF_HEAPS_CMA MT6877_ZMC PSTORE_RAM PSTORE_PMSG PSTORE_CONSOLE \
     REGULATOR_MT6359 KEYBOARD_MTK_PMIC KEYBOARD_MT6779 MEDIATEK_WATCHDOG I2C_MT65XX \
     RTC_DRV_MT6397 RTC_DRV_PL031 RTC_HCTOSYS RTC_INTF_DEV \
@@ -79,7 +79,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/usb/mtu3/ drivers/phy/mediatek/phy-mtk-tphy.o \
     drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \
     drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \
-    drivers/soc/mediatek/mt6877-bootinfo.o \
+    drivers/soc/mediatek/mt6877-bootinfo.o drivers/soc/mediatek/mt6877-md1.o \
     drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_lvts.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
