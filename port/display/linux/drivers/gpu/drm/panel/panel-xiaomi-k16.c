@@ -26,6 +26,7 @@
 #include <drm/drm_connector.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
+#include "k16-modes.h"
 
 #include "panel-xiaomi-k16-lk.h"
 
@@ -51,39 +52,11 @@ static struct k16_panel *to_k16(struct drm_bridge *bridge)
 	return container_of(bridge, struct k16_panel, bridge);
 }
 
-static const struct drm_display_mode k16_mode_60 = {
-	/* 1080x2400@60, vendor k16 60 Hz timing */
-	.clock = 365384,
-	.hdisplay = 1080,
-	.hsync_start = 1080 + 98,
-	.hsync_end = 1080 + 98 + 16,
-	.htotal = 1080 + 98 + 16 + 58,
-	.vdisplay = 2400,
-	.vsync_start = 2400 + 2452,
-	.vsync_end = 2400 + 2452 + 2,
-	.vtotal = 2400 + 2452 + 2 + 10,
-	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
-};
-
-static const struct drm_display_mode k16_mode_120 = {
-	/* 1080x2400@120, vendor k16 120 Hz timing (same pixel clock) */
-	.clock = 365384,
-	.hdisplay = 1080,
-	.hsync_start = 1080 + 98,
-	.hsync_end = 1080 + 98 + 16,
-	.htotal = 1080 + 98 + 16 + 58,
-	.vdisplay = 2400,
-	.vsync_start = 2400 + 20,
-	.vsync_end = 2400 + 20 + 2,
-	.vtotal = 2400 + 20 + 2 + 10,
-	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
-};
-
 static int k16_get_modes(struct drm_bridge *bridge, struct drm_connector *connector)
 {
 	struct drm_display_mode *mode;
 
-	mode = drm_mode_duplicate(connector->dev, &k16_mode_120);
+	mode = drm_mode_duplicate(connector->dev, &k16_mode_60);
 	if (!mode)
 		return 0;
 
@@ -95,7 +68,7 @@ static int k16_get_modes(struct drm_bridge *bridge, struct drm_connector *connec
 	connector->display_info.height_mm = 153;
 	connector->display_info.bpc = 8;
 
-	mode = drm_mode_duplicate(connector->dev, &k16_mode_60);
+	mode = drm_mode_duplicate(connector->dev, &k16_mode_120);
 	if (!mode)
 		return 1;
 

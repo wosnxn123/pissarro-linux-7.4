@@ -29,6 +29,10 @@ utos=drivers/misc/mediatek/teei/400
 mkdir -p "work/linux/$utos"
 cp -a "work/sources/rely/$utos/." "work/linux/$utos/"
 
+# Keep the stock HWC userspace ABI without importing its DRM core or KMS headers.
+cp work/sources/rely/include/uapi/drm/mediatek_drm.h work/linux/include/uapi/drm/
+apply_patch "$PWD/ci/vkms-hwc.patch"
+
 # Never use a board DTS or the complete series from another handset.
 shopt -s nullglob
 for component in mt6877 android touch display gpu usb nfc haptic tee; do

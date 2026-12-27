@@ -1,0 +1,203 @@
+Subject: [PATCH] drm/mediatek: bridge the primary MT6877 HWC ABI to atomic KMS
+
+--- a/drivers/gpu/drm/mediatek/Kconfig
++++ b/drivers/gpu/drm/mediatek/Kconfig
+@@ -21,7 +21,15 @@
+ 	  This driver provides kernel mode setting and
+ 	  buffer management to userspace.
+ 
+-config DRM_MEDIATEK_DP
++config DRM_MEDIATEK_PISSARRO_HWC
++	bool "Xiaomi MT6877 Android DRM hardware composer"
++	depends on DRM_MEDIATEK=y && COMPAT
++	select SYNC_FILE
++	help
++	  Primary display sessions, layer negotiation and flip-driven sync
++	  files for the HWC used by the stock Pissarro Android userspace.
++
++config DRM_MEDIATEK_DP
+ 	tristate "DRM DPTX Support for MediaTek SoCs"
+ 	depends on DRM_MEDIATEK
+ 	select DRM_DISPLAY_HELPER
+--- a/drivers/gpu/drm/mediatek/Makefile
++++ b/drivers/gpu/drm/mediatek/Makefile
+@@ -18,7 +18,9 @@
+ 		  mtk_padding.o \
+ 		  mtk_plane.o
+ 
+-obj-$(CONFIG_DRM_MEDIATEK) += mediatek-drm.o
++mediatek-drm-$(CONFIG_DRM_MEDIATEK_PISSARRO_HWC) += mtk_hwc.o mtk_hwc_layers.o
++
++obj-$(CONFIG_DRM_MEDIATEK) += mediatek-drm.o
+ 
+ obj-$(CONFIG_DRM_MEDIATEK_HDMI_COMMON) += mtk_hdmi_common.o
+ obj-$(CONFIG_DRM_MEDIATEK_HDMI) += mtk_cec.o
+--- a/drivers/gpu/drm/mediatek/mtk_plane.h
++++ b/drivers/gpu/drm/mediatek/mtk_plane.h
+@@ -8,7 +8,8 @@
+ #define _MTK_PLANE_H_
+ 
+ #include <drm/drm_crtc.h>
+-#include <linux/types.h>
++#include <linux/types.h>
++#include "mtk_hwc.h"
+ 
+ #define AFBC_DATA_BLOCK_WIDTH 32
+ #define AFBC_DATA_BLOCK_HEIGHT 8
+@@ -37,7 +38,10 @@
+ 
+ struct mtk_plane_state {
+ 	struct drm_plane_state		base;
+-	struct mtk_plane_pending_state	pending;
++	struct mtk_plane_pending_state	pending;
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	struct mtk_hwc_props hwc;
++#endif
+ };
+ 
+ static inline struct mtk_plane_state *
+--- a/drivers/gpu/drm/mediatek/mtk_plane.c
++++ b/drivers/gpu/drm/mediatek/mtk_plane.c
+@@ -55,7 +55,11 @@
+ 
+ 	WARN_ON(state->base.plane != plane);
+ 
+-	state->pending = old_state->pending;
++	state->pending = old_state->pending;
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	state->hwc = old_state->hwc;
++	state->hwc.changed = 0;
++#endif
+ 
+ 	return &state->base;
+ }
+@@ -212,7 +216,8 @@
+ 	mtk_crtc_async_update(new_state->crtc, plane, state);
+ }
+ 
+-static const struct drm_plane_funcs mtk_plane_funcs = {
++static const struct drm_plane_funcs mtk_plane_funcs = {
++	MTK_HWC_PLANE_OPS
+ 	.update_plane = drm_atomic_helper_update_plane,
+ 	.disable_plane = drm_atomic_helper_disable_plane,
+ 	.destroy = drm_plane_cleanup,
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h
+@@ -9,7 +9,9 @@
+ #include <drm/drm_crtc.h>
+ #include "mtk_ddp_comp.h"
+ #include "mtk_drm_drv.h"
+-#include "mtk_plane.h"
++#include "mtk_plane.h"
++
++extern const struct mtk_hwc_access mtk_hwc_access;
+ 
+ #define MTK_MAX_BPC	10
+ #define MTK_MIN_BPC	3
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -75,8 +75,11 @@
+ 	struct mtk_ddp_comp		*ddp_comp[];
+ };
+ 
+-struct mtk_crtc_state {
+-	struct drm_crtc_state		base;
++struct mtk_crtc_state {
++	struct drm_crtc_state		base;
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	struct mtk_hwc_props hwc;
++#endif
+ 
+ 	bool				pending_config;
+ 	unsigned int			pending_width;
+@@ -94,7 +97,24 @@
+ 	return container_of(s, struct mtk_crtc_state, base);
+ }
+ 
+-static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc)
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++static struct mtk_hwc_props *mtk_hwc_crtc(struct drm_crtc_state *state)
++{
++	return &to_mtk_crtc_state(state)->hwc;
++}
++
++static struct mtk_hwc_props *mtk_hwc_plane(struct drm_plane_state *state)
++{
++	return &to_mtk_plane_state(state)->hwc;
++}
++
++const struct mtk_hwc_access mtk_hwc_access = {
++	.crtc = mtk_hwc_crtc,
++	.plane = mtk_hwc_plane,
++};
++#endif
++
++static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc)
+ {
+ 	struct drm_crtc *crtc = &mtk_crtc->base;
+ 	unsigned long flags;
+@@ -176,7 +196,11 @@
+ 	if (!state)
+ 		return NULL;
+ 
+-	__drm_atomic_helper_crtc_duplicate_state(crtc, &state->base);
++	__drm_atomic_helper_crtc_duplicate_state(crtc, &state->base);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	state->hwc = to_mtk_crtc_state(crtc->state)->hwc;
++	state->hwc.changed = 0;
++#endif
+ 
+ 	WARN_ON(state->base.crtc != crtc);
+ 	state->base.crtc = crtc;
+@@ -890,7 +914,8 @@
+ 	mtk_crtc_update_config(mtk_crtc, !!mtk_crtc->event);
+ }
+ 
+-static const struct drm_crtc_funcs mtk_crtc_funcs = {
++static const struct drm_crtc_funcs mtk_crtc_funcs = {
++	MTK_HWC_CRTC_OPS
+ 	.set_config		= drm_atomic_helper_set_config,
+ 	.page_flip		= drm_atomic_helper_page_flip,
+ 	.destroy		= mtk_crtc_destroy,
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -55,7 +55,11 @@
+ 
+ static const struct drm_mode_config_funcs mtk_drm_mode_config_funcs = {
+ 	.fb_create = mtk_drm_mode_fb_create,
+-	.atomic_check = drm_atomic_helper_check,
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	.atomic_check = mtk_hwc_check,
++#else
++	.atomic_check = drm_atomic_helper_check,
++#endif
+ 	.atomic_commit = drm_atomic_helper_commit,
+ };
+ 
+@@ -578,7 +582,15 @@
+ 	if (ret < 0)
+ 		goto err_component_unbind;
+ 
+-	drm_kms_helper_poll_init(drm);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	if (private->data == &mt6877_mmsys_driver_data) {
++		ret = mtk_hwc_attach(drm, &mtk_hwc_access, true);
++		if (ret)
++			goto err_component_unbind;
++	}
++#endif
++
++	drm_kms_helper_poll_init(drm);
+ 	drm_mode_config_reset(drm);
+ 
+ 	return 0;
+@@ -600,7 +612,8 @@
+ 
+ DEFINE_DRM_GEM_FOPS(mtk_drm_fops);
+ 
+-static const struct drm_driver mtk_drm_driver = {
++static const struct drm_driver mtk_drm_driver = {
++	MTK_HWC_DRIVER_OPS
+ 	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
+ 
+ 	DRM_GEM_DMA_DRIVER_OPS,

@@ -1,0 +1,160 @@
+Subject: [TEST] vkms: exercise the MT6877 DRM ioctls on a single-output virtual display
+
+--- a/drivers/gpu/drm/vkms/vkms_drv.h
++++ b/drivers/gpu/drm/vkms/vkms_drv.h
+@@ -10,7 +10,8 @@
+ #include <drm/drm_gem.h>
+ #include <drm/drm_gem_atomic_helper.h>
+ #include <drm/drm_encoder.h>
+-#include <drm/drm_writeback.h>
++#include <drm/drm_writeback.h>
++#include "../mediatek/mtk_hwc.h"
+ 
+ #define DEFAULT_DEVICE_NAME "vkms"
+ 
+@@ -147,8 +148,11 @@
+  *		     struct vkms_plane_state must ensure that this pointer is valid
+  * @conversion_matrix: matrix used for yuv formats to convert to rgb
+  */
+-struct vkms_plane_state {
+-	struct drm_shadow_plane_state base;
++struct vkms_plane_state {
++	struct drm_shadow_plane_state base;
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	struct mtk_hwc_props hwc;
++#endif
+ 	struct vkms_frame_info frame_info;
+ 	pixel_read_line_t pixel_read_line;
+ 	struct conversion_matrix conversion_matrix;
+@@ -183,8 +187,11 @@
+  * @frame_end: Protected by @vkms_output.composer_lock, saves the last requested frame number.
+  *	       This is used to generate enough CRC entries when the composition worker is too slow.
+  */
+-struct vkms_crtc_state {
+-	struct drm_crtc_state base;
++struct vkms_crtc_state {
++	struct drm_crtc_state base;
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	struct mtk_hwc_props hwc;
++#endif
+ 	struct work_struct composer_work;
+ 
+ 	int num_active_planes;
+--- a/drivers/gpu/drm/vkms/vkms_drv.c
++++ b/drivers/gpu/drm/vkms/vkms_drv.c
+@@ -60,7 +60,24 @@
+ module_param_named(create_default_dev, create_default_dev, bool, 0444);
+ MODULE_PARM_DESC(create_default_dev, "Create or not the default VKMS device");
+ 
+-DEFINE_DRM_GEM_FOPS(vkms_driver_fops);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++static struct mtk_hwc_props *vkms_hwc_crtc(struct drm_crtc_state *state)
++{
++	return &to_vkms_crtc_state(state)->hwc;
++}
++
++static struct mtk_hwc_props *vkms_hwc_plane(struct drm_plane_state *state)
++{
++	return &to_vkms_plane_state(state)->hwc;
++}
++
++static const struct mtk_hwc_access vkms_hwc_access = {
++	.crtc = vkms_hwc_crtc,
++	.plane = vkms_hwc_plane,
++};
++#endif
++
++DEFINE_DRM_GEM_FOPS(vkms_driver_fops);
+ 
+ static void vkms_atomic_commit_tail(struct drm_atomic_commit *old_state)
+ {
+@@ -90,7 +107,8 @@
+ 	drm_atomic_helper_cleanup_planes(dev, old_state);
+ }
+ 
+-static const struct drm_driver vkms_driver = {
++static const struct drm_driver vkms_driver = {
++	MTK_HWC_DRIVER_OPS
+ 	.driver_features	= DRIVER_MODESET | DRIVER_ATOMIC | DRIVER_GEM,
+ 	.fops			= &vkms_driver_fops,
+ 	DRM_GEM_SHMEM_DRIVER_OPS,
+@@ -117,7 +135,11 @@
+ 			return -EINVAL;
+ 	}
+ 
+-	return drm_atomic_helper_check(dev, state);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	return mtk_hwc_check(dev, state);
++#else
++	return drm_atomic_helper_check(dev, state);
++#endif
+ }
+ 
+ static const struct drm_mode_config_funcs vkms_mode_funcs = {
+@@ -203,7 +225,15 @@
+ 	if (ret)
+ 		goto out_devres;
+ 
+-	vkms_config_register_debugfs(vkms_device);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	if (!strcmp(dev_name, DEFAULT_DEVICE_NAME) && !enable_writeback && !enable_cursor && !enable_overlay) {
++		ret = mtk_hwc_attach(&vkms_device->drm, &vkms_hwc_access, false);
++		if (ret)
++			goto out_devres;
++	}
++#endif
++
++	vkms_config_register_debugfs(vkms_device);
+ 
+ 	ret = drm_dev_register(&vkms_device->drm, 0);
+ 	if (ret)
+--- a/drivers/gpu/drm/vkms/vkms_crtc.c
++++ b/drivers/gpu/drm/vkms/vkms_crtc.c
+@@ -67,7 +67,11 @@
+ 	if (!vkms_state)
+ 		return NULL;
+ 
+-	__drm_atomic_helper_crtc_duplicate_state(crtc, &vkms_state->base);
++	__drm_atomic_helper_crtc_duplicate_state(crtc, &vkms_state->base);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	vkms_state->hwc = to_vkms_crtc_state(crtc->state)->hwc;
++	vkms_state->hwc.changed = 0;
++#endif
+ 
+ 	INIT_WORK(&vkms_state->composer_work, vkms_composer_worker);
+ 
+@@ -100,7 +104,8 @@
+ 	return &vkms_state->base;
+ }
+ 
+-static const struct drm_crtc_funcs vkms_crtc_funcs = {
++static const struct drm_crtc_funcs vkms_crtc_funcs = {
++	MTK_HWC_CRTC_OPS
+ 	.set_config             = drm_atomic_helper_set_config,
+ 	.page_flip              = drm_atomic_helper_page_flip,
+ 	.atomic_create_state = vkms_atomic_crtc_create_state,
+--- a/drivers/gpu/drm/vkms/vkms_plane.c
++++ b/drivers/gpu/drm/vkms/vkms_plane.c
+@@ -60,7 +60,11 @@
+ 	if (!vkms_state)
+ 		return NULL;
+ 
+-	__drm_gem_duplicate_shadow_plane_state(plane, &vkms_state->base);
++	__drm_gem_duplicate_shadow_plane_state(plane, &vkms_state->base);
++#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
++	vkms_state->hwc = to_vkms_plane_state(plane->state)->hwc;
++	vkms_state->hwc.changed = 0;
++#endif
+ 
+ 	return &vkms_state->base.base;
+ }
+@@ -98,7 +102,8 @@
+ 	return &(&vkms_state->base)->base;
+ }
+ 
+-static const struct drm_plane_funcs vkms_plane_funcs = {
++static const struct drm_plane_funcs vkms_plane_funcs = {
++	MTK_HWC_PLANE_OPS
+ 	.update_plane		= drm_atomic_helper_update_plane,
+ 	.disable_plane		= drm_atomic_helper_disable_plane,
+ 	.atomic_create_state = vkms_plane_create_state,

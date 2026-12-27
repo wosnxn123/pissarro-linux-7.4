@@ -27,7 +27,12 @@ for program in init storage schedtune network uidstats blkio ram; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
 rely_gpu=work/sources/rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-r32p1/drivers/gpu/arm/midgard
+mkdir -p work/drm-headers/{drm,linux}
+cp work/linux/include/uapi/drm/{drm,drm_mode,drm_fourcc,mediatek_drm}.h work/drm-headers/drm/
+cp work/linux/include/uapi/linux/{bits,const,sync_file}.h work/drm-headers/linux/
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -isystem work/drm-headers \
+        ci/hwc.c -o "work/hwc-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static \
         -isystem work/linux/drivers/misc/mediatek/teei/400/common/include ci/utos.c -o "work/utos-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -Iport/android/linux/include/uapi \
@@ -58,6 +63,10 @@ file /blkio work/blkio 755 0 0
 file /ram work/ram 755 0 0
 file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
+file /drm_shmem_helper.ko work/out/drivers/gpu/drm/drm_shmem_helper.ko 600 0 0
+file /vkms.ko work/out/drivers/gpu/drm/vkms/vkms.ko 600 0 0
+file /hwc64 work/hwc-aarch64-linux-gnu 755 0 0
+file /hwc32 work/hwc-arm-linux-gnueabihf 755 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
 file /mtp32 work/mtp-arm-linux-gnueabihf 755 0 0
 file /mali64 work/mali-aarch64-linux-gnu 755 0 0

@@ -405,13 +405,28 @@ static void check_program(const char *program)
 	}
 }
 
+static void load_module(const char *path, const char *params)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0 || syscall(SYS_finit_module, fd, params, 0))
+		fail(path);
+	close(fd);
+}
+
+static void check_display(void)
+{
+	load_module("/drm_shmem_helper.ko", "");
+	load_module("/vkms.ko", "enable_cursor=0 enable_writeback=0 enable_overlay=0");
+	if (mkdir("/dev/dri", 0755) || device_node("/sys/class/drm/card0/dev", "/dev/dri/card0", S_IFCHR))
+		fail("VKMS primary node");
+	check_program("/hwc64");
+	check_program("/hwc32");
+}
+
 static void check_usb(void)
 {
-	int fd = open("/dummy_hcd.ko", O_RDONLY | O_CLOEXEC);
-
-	if (fd < 0 || syscall(SYS_finit_module, fd, "", 0))
-		fail("USB virtual host and gadget");
-	close(fd);
+	load_module("/dummy_hcd.ko", "");
 	if (mkdir("/config/usb_gadget/g1", 0770) ||
 	    mkdir("/config/usb_gadget/g1/functions/ffs.adb", 0770) ||
 	    mount("adb", "/adb", "functionfs", 0, "uid=2000,gid=2000") ||
@@ -456,6 +471,7 @@ int main(void)
 	check_haptic();
 	check_program("/mali64");
 	check_program("/mali32");
+	check_display();
 	check_program("/utos64");
 	check_program("/utos32");
 	check_pmic_calendar();
