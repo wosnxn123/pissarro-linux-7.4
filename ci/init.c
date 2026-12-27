@@ -11,6 +11,7 @@
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static void fail(const char *message)
@@ -90,6 +91,25 @@ static void check_cgroups(void)
 	puts("Android cgroup controllers mounted");
 }
 
+static void check_memory(const char *program)
+{
+	int status;
+	pid_t pid = fork();
+
+	if (!pid) {
+		execl(program, program, (char *)NULL);
+		perror(program);
+		_exit(127);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) != pid)
+		fail(program);
+	if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+		fprintf(stderr, "%s: wait status %#x\n", program, status);
+		reboot(RB_POWER_OFF);
+		_exit(1);
+	}
+}
+
 static void check_usb(void)
 {
 	if (mkdir("/config/usb_gadget/g1", 0770) ||
@@ -118,6 +138,8 @@ int main(void)
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
+	check_memory("/memory64");
+	check_memory("/memory32");
 	check_usb();
 	check_cgroups();
 	if (access("/selinux/enforce", F_OK))

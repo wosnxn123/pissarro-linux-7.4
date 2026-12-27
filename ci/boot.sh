@@ -22,6 +22,10 @@ printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
 printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
 
 aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static ci/init.c -o work/init
+for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -static -Iport/android/linux/include/uapi \
+        ci/memory.c -o "work/memory-$arch"
+done
 cat > work/ramfs.list <<EOF
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
@@ -29,6 +33,8 @@ dir /adb 755 0 0
 dir /selinux 755 0 0
 dir /config 755 0 0
 file /init work/init 755 0 0
+file /memory64 work/memory-aarch64-linux-gnu 755 0 0
+file /memory32 work/memory-arm-linux-gnueabihf 755 0 0
 EOF
 work/out/scripts/gen_init_cpio work/ramfs.list > work/ramfs.cpio
 for kernel in dist/Image-lk.gz work/aligned; do

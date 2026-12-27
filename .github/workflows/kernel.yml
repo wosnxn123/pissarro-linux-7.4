@@ -36,7 +36,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev libelf-dev \
             clang-18 llvm-18 libclang-18-dev lld-18 ccache device-tree-compiler \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm \
+            gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
           echo "KBUILD_BUILD_TIMESTAMP=$(git log -1 --format=%cD)" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: sources
