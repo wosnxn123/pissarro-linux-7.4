@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* The AUDIO island is a sibling of MFG, not a child of the GPU. */
+&gpu_power {
+	power-domain@6 {
+		reg = <6>;
+		#power-domain-cells = <0>;
+		clocks = <&topckgen_clk CLK_TOP_AUD_INTBUS_SEL>,
+			 <&infracfg_ao_clk CLK_IFRAO_AUDIO_26M_BCLK>,
+			 <&infracfg_ao_clk CLK_IFRAO_AUDIO>;
+		clock-names = "audio", "audio-26m", "audio-infra";
+	};
+};
+
+&audio_clk {
+	reg = <0 0x11210000 0 8>;
+	power-domains = <&gpu_power 6>;
+};
+
+&afe {
+	compatible = "mediatek,mt6877-afe";
+	power-domains = <&gpu_power 6>;
+	clocks = <&audio_clk CLK_AUDSYS_AFE>, <&audio_clk CLK_AUDSYS_24M>,
+		 <&audio_clk CLK_AUDSYS_APLL2_TUNER>, <&audio_clk CLK_AUDSYS_ADC>,
+		 <&audio_clk CLK_AUDSYS_DAC>, <&audio_clk CLK_AUDSYS_DAC_PREDIS>,
+		 <&audio_clk CLK_AUDSYS_DAC_HIRES>, <&audio_clk CLK_AUDSYS_ADC_HIRES>,
+		 <&audio_clk CLK_AUDSYS_ADDA6_ADC>, <&audio_clk CLK_AUDSYS_ADDA6_ADC_HIRES>,
+		 <&audio_clk CLK_AUDSYS_3RD_DAC>, <&audio_clk CLK_AUDSYS_3RD_DAC_PREDIS>,
+		 <&audio_clk CLK_AUDSYS_3RD_DAC_HIRES>, <&topckgen_clk CLK_TOP_AUDIO_H_SEL>,
+		 <&topckgen_clk CLK_TOP_AUD_2_SEL>;
+	clock-names = "aud_afe_clk", "aud_24m_clk", "aud_apll2_tuner_clk", "aud_adc_clk",
+		      "aud_dac_clk", "aud_dac_predis_clk", "aud_dac_hires_clk", "aud_adc_hires_clk",
+		      "aud_adda6_adc_clk", "aud_adda6_adc_hires_clk", "aud_3rd_dac_clk",
+		      "aud_3rd_dac_predis_clk", "aud_3rd_dac_hires_clk", "top_mux_audio_h", "top_mux_aud_2";
+	assigned-clocks = <&topckgen_clk CLK_TOP_AUDIO_SEL>, <&topckgen_clk CLK_TOP_AUD_INTBUS_SEL>,
+			  <&topckgen_clk CLK_TOP_AUD_2_SEL>, <&topckgen_clk CLK_TOP_AUD_ENGEN2_SEL>,
+			  <&topckgen_clk CLK_TOP_AUDIO_H_SEL>;
+	assigned-clock-parents = <&topckgen_clk CLK_TOP_TCK_26M_MX9>, <&topckgen_clk CLK_TOP_TCK_26M_MX9>,
+				 <&topckgen_clk CLK_TOP_APLL2>, <&topckgen_clk CLK_TOP_APLL2_D4>,
+				 <&topckgen_clk CLK_TOP_APLL2>;
+
+	/* Select all MTKAIF data pins as a single state. Switching one group's
+	 * pinctrl state must not undo the other direction during duplex I/O. */
+	pinctrl-names = "aud_clk_mosi_off", "aud_clk_mosi_on", "aud_dat_miso0_off", "aud_dat_miso0_on",
+			"aud_dat_miso1_off", "aud_dat_miso1_on", "aud_dat_miso2_off", "aud_dat_miso2_on",
+			"aud_dat_mosi_off", "aud_dat_mosi_on", "aud_dat_mosi_ch34_off", "aud_dat_mosi_ch34_on",
+			"aud_gpio_i2s0_off", "aud_gpio_i2s0_on", "aud_gpio_i2s3_off", "aud_gpio_i2s3_on",
+			"vow_gpio_off", "vow_gpio_on", "mtkaif", "mtkaif-off";
+	pinctrl-18 = <&aud_clk_mosi_on &aud_dat_miso0_on &aud_dat_miso1_on &aud_dat_miso2_on
+		      &aud_dat_mosi_on &aud_dat_mosi_ch34_on>;
+	pinctrl-19 = <&aud_clk_mosi_off &aud_dat_miso0_off &aud_dat_miso1_off &aud_dat_miso2_off
+		      &aud_dat_mosi_off &aud_dat_mosi_ch34_off>;
+};
+
+&main_pmic {
+	audio-codec {
+		mediatek,dmic-mode = <0>;
+	};
+
+	pissarro_accdet: accdet {
+		compatible = "mediatek,mt6359-accdet";
+		io-channels = <&pmic_auxadc 3>;
+		io-channel-names = "accdet";
+		mediatek,eint-use-ap = <0>;
+		mediatek,eint-num = <0>;
+		mediatek,eint-use-ext-res = <0>;
+		mediatek,mic-vol = <8>;
+		mediatek,mic-mode = <2>;
+		mediatek,plugout-debounce = <1>;
+		mediatek,pwm-deb-setting = <1280 1280 1 496 2048 24576 32 68 4 1 5 3 3 5 14>;
+		mediatek,key-mode = <0>;
+		mediatek,three-key-thr = <0 80 220 400>;
+	};
+};
+
+/* Bind the two PMIC DAIs via the mt6397 MFD. The original /mt6359_snd
+ * platform node is not the codec parent on 7.4. No speaker amp is enabled. */
+&mt6359_snd { status = "disabled"; };
+&sound {
+	compatible = "xiaomi,pissarro-mt6359";
+	/delete-property/ mediatek,audio-codec;
+	/delete-property/ mediatek,snd_audio_dsp;
+	mediatek,headset = <&pissarro_accdet>;
+};

@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "device_node.h"
+#include "../port/audio/linux/sound/soc/mediatek/mt6877/mtkaif.h"
 #include "../port/display/linux/drivers/gpu/drm/panel/panel-xiaomi-k16-lk.h"
 #include "../port/touch/linux/drivers/input/touchscreen/goodix_gt9896_protocol.h"
 #include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
@@ -414,6 +415,33 @@ static void load_module(const char *path, const char *params)
 	close(fd);
 }
 
+static void check_mtkaif(void)
+{
+	struct mtkaif_phase_scan good = { 0 }, stuck = { 0 };
+
+	if (mtkaif_sample(&good, 0, 0x30000321) != -EINVAL)
+		fail("MTKAIF incomplete read");
+	for (unsigned int phase = 0; phase <= MTKAIF_MAX_PHASE; phase++) {
+		unsigned int mon = MTKAIF_DONE | 0x321;
+
+		if (phase >= 1 && phase <= 10)
+			mon += 1;
+		if (phase >= 15)
+			mon -= 0x10;
+		if (phase == MTKAIF_MAX_PHASE)
+			mon += 0x100;
+		if (mtkaif_sample(&good, phase, mon) != (phase == MTKAIF_MAX_PHASE) ||
+		    mtkaif_sample(&stuck, phase, MTKAIF_DONE | 0x321) !=
+				(phase == MTKAIF_MAX_PHASE ? -ERANGE : 0))
+			fail("MTKAIF phase transitions");
+	}
+	if (good.phase[0] != 0 || good.phase[1] != 14 || good.phase[2] != 41 ||
+	    good.cycle[0] != 1 || good.cycle[1] != 2 || good.cycle[2] != 3 ||
+	    mtkaif_sample(&good, 43, MTKAIF_DONE) != -EINVAL)
+		fail("MTKAIF alignment");
+	puts("MTKAIF three-lane phase selection and timeout checks passed");
+}
+
 static void check_display(void)
 {
 	load_module("/drm_shmem_helper.ko", "");
@@ -471,7 +499,11 @@ int main(void)
 	check_haptic();
 	check_program("/mali64");
 	check_program("/mali32");
+	check_mtkaif();
 	check_display();
+	load_module("/snd-aloop.ko", "index=0 pcm_substreams=1");
+	check_program("/pcm64");
+	check_program("/pcm32");
 	check_program("/utos64");
 	check_program("/utos32");
 	check_pmic_calendar();

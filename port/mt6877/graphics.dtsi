@@ -27,7 +27,9 @@
 	clock-names = "bclk";
 };
 
-/* MFG0 powers SRAM, MFG1 is the shared parent of the four shader domains. */
+#endif
+
+/* SCPSYS also provides audio on boards without the selected display. */
 &scpsys {
 	compatible = "mediatek,mt6877-scpsys", "syscon", "simple-mfd";
 	gpu_power: power-controller {
@@ -36,6 +38,8 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 		#power-domain-cells = <1>;
+#ifdef PISSARRO_K16_DISPLAY
+		/* MFG0 powers SRAM, MFG1 is the shared parent of the four shader domains. */
 		power-domain@0 {
 			reg = <0>;
 			#address-cells = <1>;
@@ -53,8 +57,10 @@
 				power-domain@5 { reg = <5>; #power-domain-cells = <0>; };
 			};
 		};
+#endif
 	};
 };
+#ifdef PISSARRO_K16_DISPLAY
 &mali {
 	compatible = "mediatek,mt6877-mali", "arm,mali-valhall-jm";
 	interrupts = <GIC_SPI 455 IRQ_TYPE_LEVEL_HIGH>, <GIC_SPI 454 IRQ_TYPE_LEVEL_HIGH>,

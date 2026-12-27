@@ -31,6 +31,7 @@ mkdir -p work/drm-headers/{drm,linux}
 cp work/linux/include/uapi/drm/{drm,drm_mode,drm_fourcc,mediatek_drm}.h work/drm-headers/drm/
 cp work/linux/include/uapi/linux/{bits,const,sync_file}.h work/drm-headers/linux/
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -static ci/pcm.c -o "work/pcm-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -isystem work/drm-headers \
         ci/hwc.c -o "work/hwc-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static \
@@ -65,6 +66,9 @@ file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /drm_shmem_helper.ko work/out/drivers/gpu/drm/drm_shmem_helper.ko 600 0 0
 file /vkms.ko work/out/drivers/gpu/drm/vkms/vkms.ko 600 0 0
+file /snd-aloop.ko work/out/sound/drivers/snd-aloop.ko 600 0 0
+file /pcm64 work/pcm-aarch64-linux-gnu 755 0 0
+file /pcm32 work/pcm-arm-linux-gnueabihf 755 0 0
 file /hwc64 work/hwc-aarch64-linux-gnu 755 0 0
 file /hwc32 work/hwc-arm-linux-gnueabihf 755 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0

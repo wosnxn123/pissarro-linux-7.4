@@ -1,0 +1,98 @@
+From: Pissarro Linux port
+Subject: [PATCH] clk: mediatek: wire MT6877 AUDSYS and its SCPSYS power domain
+
+Use Rely's AUDSYS IDs and the AUDIO (not XPU) power status pair.
+The MT6877 protection step waits for INFRA PROTECTEN_2 bit 4 on SET
+only. The 26 MHz audio and infra subsystem clocks must run during the
+SRAM transition, after power-on and before power-off.
+
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -1157,6 +1157,14 @@ config COMMON_CLK_MT6877
+ 	  by apmixedsys, topckgen, infracfg and pericfg on the
+ 	  MediaTek MT6877 SoC.
+ 
++config COMMON_CLK_MT6877_AUDSYS
++	tristate "Clock driver for MediaTek MT6877 AUDSYS"
++	depends on COMMON_CLK_MT6877 && MTK_SCPSYS_PM_DOMAINS
++	default COMMON_CLK_MT6877
++	help
++	  This driver supports the clock gates in the power-switchable
++	  MT6877 audio front end.
++
+ config COMMON_CLK_MT6877_IMP_IIC_WRAP
+ 	tristate "Clock driver for MediaTek MT6877 imp_iic_wrap"
+ 	depends on COMMON_CLK_MT6877
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -174,5 +174,6 @@
+ obj-$(CONFIG_COMMON_CLK_MT8516) += clk-mt8516-apmixedsys.o clk-mt8516.o
+ obj-$(CONFIG_COMMON_CLK_MT8516_AUDSYS) += clk-mt8516-aud.o
+ obj-$(CONFIG_COMMON_CLK_MT6877)		+= clk-mt6877-apmixedsys.o clk-mt6877-topckgen.o clk-mt6877-infra_ao.o
++obj-$(CONFIG_COMMON_CLK_MT6877_AUDSYS)		+= clk-mt6877-audsys.o
+ obj-$(CONFIG_COMMON_CLK_MT6877_IMP_IIC_WRAP)	+= clk-mt6877-imp_iic_wrap.o
+ obj-$(CONFIG_COMMON_CLK_MT6877_MFGCFG)		+= clk-mt6877-mfgcfg.o
+--- a/drivers/pmdomain/mediatek/mt6877-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mt6877-pm-domains.h
+@@ -19,6 +19,7 @@ enum {
+ 	MT6877_POWER_DOMAIN_MFG3,
+ 	MT6877_POWER_DOMAIN_MFG4,
+ 	MT6877_POWER_DOMAIN_MFG5,
++	MT6877_POWER_DOMAIN_AUDIO,
+ 	MT6877_POWER_DOMAIN_NR,
+ };
+ 
+@@ -82,6 +83,18 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6877[] = {
+ 		.sram_pdn_bits = GENMASK(8, 8),
+ 		.sram_pdn_ack_bits = GENMASK(12, 12),
+ 	},
++	[MT6877_POWER_DOMAIN_AUDIO] = {
++		.name = "audio",
++		.sta_mask = BIT(21),
++		.ctl_offs = 0x0e54,
++		.pwr_sta_offs = 0x0ef0,
++		.pwr_sta2nd_offs = 0x0ef4,
++		.sram_pdn_bits = BIT(8),
++		.sram_pdn_ack_bits = BIT(12),
++		.bp_cfg = {
++			BUS_PROT_WR_IGN(INFRA, BIT(4), 0x714, 0x718, 0x724),
++		},
++	},
+ };
+ 
+ static enum scpsys_bus_prot_block mt6877_protect[] = { BUS_PROT_BLOCK_INFRA };
+--- a/include/dt-bindings/clock/mediatek,mt6877-clk.h
++++ b/include/dt-bindings/clock/mediatek,mt6877-clk.h
+@@ -297,6 +297,32 @@
+ #define CLK_APMIXED_USBPLL				12
+ #define CLK_APMIXED_NR_CLK				13
+ 
++/* AUDSYS */
++#define CLK_AUDSYS_AFE					0
++#define CLK_AUDSYS_22M					1
++#define CLK_AUDSYS_24M					2
++#define CLK_AUDSYS_APLL2_TUNER				3
++#define CLK_AUDSYS_APLL_TUNER				4
++#define CLK_AUDSYS_TDM					5
++#define CLK_AUDSYS_ADC					6
++#define CLK_AUDSYS_DAC					7
++#define CLK_AUDSYS_DAC_PREDIS				8
++#define CLK_AUDSYS_TML					9
++#define CLK_AUDSYS_NLE					10
++#define CLK_AUDSYS_CONNSYS_I2S_ASRC			11
++#define CLK_AUDSYS_GENERAL1_ASRC			12
++#define CLK_AUDSYS_GENERAL2_ASRC			13
++#define CLK_AUDSYS_DAC_HIRES				14
++#define CLK_AUDSYS_ADC_HIRES				15
++#define CLK_AUDSYS_ADC_HIRES_TML			16
++#define CLK_AUDSYS_ADDA6_ADC				17
++#define CLK_AUDSYS_ADDA6_ADC_HIRES			18
++#define CLK_AUDSYS_3RD_DAC				19
++#define CLK_AUDSYS_3RD_DAC_PREDIS			20
++#define CLK_AUDSYS_3RD_DAC_TML				21
++#define CLK_AUDSYS_3RD_DAC_HIRES			22
++#define CLK_AUDSYS_NR_CLK				23
++
+ /* IMP_IIC_WRAP_C */
+ #define CLK_IMPC_AP_CLOCK_I2C10				0
+ #define CLK_IMPC_AP_CLOCK_I2C11				1

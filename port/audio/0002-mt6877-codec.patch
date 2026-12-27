@@ -1,0 +1,191 @@
+From: Pissarro Linux port
+Subject: [PATCH] ASoC: bind the MT6359 ACCDET MFD child and sample CH5 buttons
+
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -91,8 +91,20 @@
+ 	  Select Y if you have such device.
+ 	  If unsure select "N".
+ 
+-config SND_SOC_MT7986
+-	tristate "ASoC support for Mediatek MT7986 chip"
++config SND_SOC_MT6877
++	bool "MT6877 audio front end and Pissarro MT6359P card"
++	depends on ARCH_MEDIATEK && ARM64 && OF && PM
++	depends on COMMON_CLK_MT6877_AUDSYS && MTK_PMIC_WRAP && IIO
++	select SND_SOC_MEDIATEK
++	select SND_SOC_MT6359
++	select SND_SOC_MT6359_ACCDET
++	select SND_JACK
++	help
++	  MT6877 memory interfaces, MTKAIF capture and playback with the
++	  MT6359P codec and analog headset jack used on Xiaomi Pissarro.
++
++config SND_SOC_MT7986
++	tristate "ASoC support for Mediatek MT7986 chip"
+ 	depends on ARCH_MEDIATEK
+ 	select SND_SOC_MEDIATEK
+ 	help
+--- a/sound/soc/mediatek/Makefile
++++ b/sound/soc/mediatek/Makefile
+@@ -2,7 +2,8 @@
+ obj-$(CONFIG_SND_SOC_MEDIATEK) += common/
+ obj-$(CONFIG_SND_SOC_AN7581) += an7581/
+ obj-$(CONFIG_SND_SOC_MT2701) += mt2701/
+-obj-$(CONFIG_SND_SOC_MT6797) += mt6797/
++obj-$(CONFIG_SND_SOC_MT6797) += mt6797/
++obj-$(CONFIG_SND_SOC_MT6877) += mt6877/
+ obj-$(CONFIG_SND_SOC_MT7986) += mt7986/
+ obj-$(CONFIG_SND_SOC_MT8173) += mt8173/
+ obj-$(CONFIG_SND_SOC_MT8183) += mt8183/
+--- a/sound/soc/codecs/mt6359-accdet.h
++++ b/sound/soc/codecs/mt6359-accdet.h
+@@ -115,7 +115,8 @@
+ 	unsigned int btn_type;
+ 	unsigned int accdet_status;
+ 	unsigned int pre_accdet_status;
+-	unsigned int cali_voltage;
++	struct iio_channel *buttons;
++	unsigned int cali_voltage;
+ 	unsigned int jd_sts;
+ 	struct work_struct accdet_work;
+ 	struct workqueue_struct *accdet_workqueue;
+--- a/sound/soc/codecs/mt6359-accdet.c
++++ b/sound/soc/codecs/mt6359-accdet.c
+@@ -21,7 +21,8 @@
+ #include <linux/irqdomain.h>
+ #include <linux/irq.h>
+ #include <linux/regmap.h>
+-#include <sound/soc.h>
++#include <linux/iio/consumer.h>
++#include <sound/soc.h>
+ #include <sound/jack.h>
+ #include <linux/mfd/mt6397/core.h>
+ 
+@@ -53,7 +54,17 @@
+ #define ACCDET_AD_FASTDISCHRAGE		BIT(14)
+ 
+ static struct platform_driver mt6359_accdet_driver;
+-static const struct snd_soc_component_driver mt6359_accdet_soc_driver;
++static void mt6359_accdet_remove(struct snd_soc_component *component)
++{
++	struct mt6359_accdet *priv = snd_soc_component_get_drvdata(component);
++
++	guard(mutex)(&priv->res_lock);
++	priv->jack = NULL;
++}
++
++static const struct snd_soc_component_driver mt6359_accdet_soc_driver = {
++	.remove = mt6359_accdet_remove,
++};
+ 
+ /* local function declaration */
+ static void accdet_set_debounce(struct mt6359_accdet *priv, int state,
+@@ -356,11 +367,19 @@
+ }
+ 
+ static void is_key_pressed(struct mt6359_accdet *priv, bool pressed)
+-{
+-	priv->btn_type = priv->jack_type & ~MT6359_ACCDET_BTN_MASK;
+-
+-	if (pressed)
+-		check_button(priv, priv->cali_voltage);
++	int sample;
++
++	priv->btn_type = 0;
++	if (!pressed)
++		return;
++
++	if (IS_REACHABLE(CONFIG_IIO) && priv->buttons) {
++		/* MT6359 CH5 returns a 12-bit sample, thresholds are in mV. */
++		if (iio_read_channel_raw(priv->buttons, &sample) < 0)
++			return;
++		priv->cali_voltage = sample * 1800 / 4096;
++	}
++	check_button(priv, priv->cali_voltage);
+ }
+ 
+ static inline void check_jack_btn_type(struct mt6359_accdet *priv)
+@@ -906,7 +925,8 @@
+ 	snd_jack_set_key(jack->jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
+ 	snd_jack_set_key(jack->jack, SND_JACK_BTN_3, KEY_VOICECOMMAND);
+ 
+-	priv->jack = jack;
++	guard(mutex)(&priv->res_lock);
++	priv->jack = jack;
+ 
+ 	mt6359_accdet_jack_report(priv);
+ 
+@@ -958,7 +978,13 @@
+ 		dev_err(&pdev->dev, "Failed to parse dts\n");
+ 		return ret;
+ 	}
+-	mutex_init(&priv->res_lock);
++	mutex_init(&priv->res_lock);
++	if (IS_REACHABLE(CONFIG_IIO) && device_property_present(&pdev->dev, "io-channels")) {
++		priv->buttons = devm_iio_channel_get(&pdev->dev, "accdet");
++		if (IS_ERR(priv->buttons))
++			return dev_err_probe(&pdev->dev, PTR_ERR(priv->buttons),
++					     "cannot acquire headset ADC\n");
++	}
+ 
+ 	priv->accdet_workqueue = create_singlethread_workqueue("accdet");
+ 	INIT_WORK(&priv->accdet_work, mt6359_accdet_work);
+@@ -980,7 +1006,11 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	priv->accdet_irq = platform_get_irq(pdev, 0);
++	priv->jd_sts = M_PLUG_OUT;
++	priv->accdet_status = 0x3;
++	mt6359_accdet_init(priv);
++
++	priv->accdet_irq = platform_get_irq(pdev, 0);
+ 	if (priv->accdet_irq >= 0) {
+ 		ret = devm_request_threaded_irq(&pdev->dev, priv->accdet_irq,
+ 						NULL, mt6359_accdet_irq,
+@@ -1025,29 +1055,21 @@
+ 		}
+ 	}
+ 
+-	platform_set_drvdata(pdev, priv);
+-	ret = devm_snd_soc_register_component(&pdev->dev,
+-					      &mt6359_accdet_soc_driver,
+-					      NULL, 0);
+-	if (ret) {
+-		dev_err(&pdev->dev, "Failed to register component\n");
+-		return ret;
+-	}
+-
+-	priv->jd_sts = M_PLUG_OUT;
+-	priv->jack_type = 0;
+-	priv->btn_type = 0;
+-	priv->accdet_status = 0x3;
+-	mt6359_accdet_init(priv);
+-
+-	mt6359_accdet_jack_report(priv);
+-
+-	return 0;
+-}
+-
+-static struct platform_driver mt6359_accdet_driver = {
+-	.driver = {
+-		.name = "pmic-codec-accdet",
++	platform_set_drvdata(pdev, priv);
++	return devm_snd_soc_register_component(&pdev->dev, &mt6359_accdet_soc_driver,
++					       NULL, 0);
++}
++
++static const struct of_device_id mt6359_accdet_match[] = {
++	{ .compatible = "mediatek,mt6359-accdet" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6359_accdet_match);
++
++static struct platform_driver mt6359_accdet_driver = {
++	.driver = {
++		.name = "pmic-codec-accdet",
++		.of_match_table = mt6359_accdet_match,
+ 	},
+ 	.probe = mt6359_accdet_probe,
+ };

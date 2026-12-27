@@ -1,0 +1,702 @@
+From: Pissarro Linux port
+Subject: [PATCH] ASoC: drive Rely MT6877 ADDA from Linux 7.4 ASoC and DAPM
+
+The full-duplex MTKAIF pin group is held across runtime PM by the AFE.
+Only connect MEMIF routes present on the Pissarro AP; do not enable modem
+or DSP endpoints without their processors. Keep the OEM gain and filter
+sequences, correct DL6 right-channel selection and use DAPM clock supplies.
+
+--- a/sound/soc/mediatek/mt6877/mt6877-dai-adda.c
++++ b/sound/soc/mediatek/mt6877/mt6877-dai-adda.c
+@@ -8,9 +8,7 @@
+ 
+ #include <linux/regmap.h>
+ #include <linux/delay.h>
+-#include "mt6877-afe-clk.h"
+-#include "mt6877-afe-common.h"
+-#include "mt6877-afe-gpio.h"
++#include "mt6877-afe-common.h"
+ #include "mt6877-interconnection.h"
+ 
+ enum {
+@@ -76,12 +74,12 @@
+ 	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+ 	int dai_id;
+ 
+-	if (strncmp(name, "aud_dac_hires_clk", 7) == 0 ||
+-	    strncmp(name, "aud_adc_hires_clk", 7) == 0)
+-		dai_id = MT6877_DAI_ADDA;
+-	else if (strncmp(name, "aud_3rd_dac_hires_clk", 7) == 0 ||
+-		 strncmp(name, "aud_adda6_adc_hires_clk", 7) == 0)
+-		dai_id = MT6877_DAI_ADDA_CH34;
++	if (strcmp(name, "aud_dac_hires_clk") == 0 ||
++	    strcmp(name, "aud_adc_hires_clk") == 0)
++		dai_id = MT6877_DAI_ADDA;
++	else if (strcmp(name, "aud_3rd_dac_hires_clk") == 0 ||
++		 strcmp(name, "aud_adda6_adc_hires_clk") == 0)
++		dai_id = MT6877_DAI_ADDA_CH34;
+ 	else
+ 		return NULL;
+ 
+@@ -145,119 +143,55 @@
+ }
+ 
+ /* dai component */
+-static const struct snd_kcontrol_new mtk_adda_dl_ch1_mix[] = {
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN3, I_DL1_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH1", AFE_CONN3, I_DL12_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN3, I_DL2_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN3, I_DL3_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH1", AFE_CONN3_1, I_DL4_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH1", AFE_CONN3_1, I_DL5_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH1", AFE_CONN3_1, I_DL6_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL7_CH1", AFE_CONN3_1, I_DL7_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL8_CH1", AFE_CONN3_1, I_DL8_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH3", AFE_CONN3,
+-				    I_ADDA_UL_CH3, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2", AFE_CONN3,
+-				    I_ADDA_UL_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1", AFE_CONN3,
+-				    I_ADDA_UL_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("GAIN1_OUT_CH1", AFE_CONN3,
+-				    I_GAIN1_OUT_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_1_CAP_CH1", AFE_CONN3,
+-				    I_PCM_1_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_2_CAP_CH1", AFE_CONN3,
+-				    I_PCM_2_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("SRC_1_OUT_CH1", AFE_CONN3_1,
+-				    I_SRC_1_OUT_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("SRC_2_OUT_CH1", AFE_CONN3_1,
+-				    I_SRC_2_OUT_CH1, 1, 0),
+-};
+-
+-static const struct snd_kcontrol_new mtk_adda_dl_ch2_mix[] = {
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN4, I_DL1_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN4, I_DL1_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH2", AFE_CONN4, I_DL12_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN4, I_DL2_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2", AFE_CONN4, I_DL2_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN4, I_DL3_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH2", AFE_CONN4, I_DL3_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH2", AFE_CONN4_1, I_DL4_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH2", AFE_CONN4_1, I_DL5_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH2", AFE_CONN4_1, I_DL6_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL7_CH2", AFE_CONN4_1, I_DL7_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL8_CH2", AFE_CONN4_1, I_DL8_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH3", AFE_CONN4,
+-				    I_ADDA_UL_CH3, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2", AFE_CONN4,
+-				    I_ADDA_UL_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1", AFE_CONN4,
+-				    I_ADDA_UL_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("GAIN1_OUT_CH2", AFE_CONN4,
+-				    I_GAIN1_OUT_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_1_CAP_CH1", AFE_CONN4,
+-				    I_PCM_1_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_2_CAP_CH1", AFE_CONN4,
+-				    I_PCM_2_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_1_CAP_CH2", AFE_CONN4,
+-				    I_PCM_1_CAP_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_2_CAP_CH2", AFE_CONN4,
+-				    I_PCM_2_CAP_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("SRC_1_OUT_CH2", AFE_CONN4_1,
+-				    I_SRC_1_OUT_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("SRC_2_OUT_CH2", AFE_CONN4_1,
+-				    I_SRC_2_OUT_CH2, 1, 0),
+-};
+-
+-static const struct snd_kcontrol_new mtk_adda_dl_ch3_mix[] = {
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN52, I_DL1_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH1", AFE_CONN52, I_DL12_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN52, I_DL2_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN52, I_DL3_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH1", AFE_CONN52_1, I_DL4_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH1", AFE_CONN52_1, I_DL5_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH1", AFE_CONN52_1, I_DL6_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH3", AFE_CONN52,
+-				    I_ADDA_UL_CH3, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2", AFE_CONN52,
+-				    I_ADDA_UL_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1", AFE_CONN52,
+-				    I_ADDA_UL_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("GAIN1_OUT_CH1", AFE_CONN52,
+-				    I_GAIN1_OUT_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_1_CAP_CH1", AFE_CONN52,
+-				    I_PCM_1_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_2_CAP_CH1", AFE_CONN52,
+-				    I_PCM_2_CAP_CH1, 1, 0),
+-};
+-
+-static const struct snd_kcontrol_new mtk_adda_dl_ch4_mix[] = {
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN53, I_DL1_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN53, I_DL1_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH2", AFE_CONN53, I_DL12_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN53, I_DL2_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2", AFE_CONN53, I_DL2_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN53, I_DL3_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH2", AFE_CONN53, I_DL3_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH2", AFE_CONN53_1, I_DL4_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH2", AFE_CONN53_1, I_DL5_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH2", AFE_CONN53_1, I_DL6_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH3", AFE_CONN53,
+-				    I_ADDA_UL_CH3, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2", AFE_CONN53,
+-				    I_ADDA_UL_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1", AFE_CONN53,
+-				    I_ADDA_UL_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("GAIN1_OUT_CH2", AFE_CONN53,
+-				    I_GAIN1_OUT_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_1_CAP_CH1", AFE_CONN53,
+-				    I_PCM_1_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_2_CAP_CH1", AFE_CONN53,
+-				    I_PCM_2_CAP_CH1, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_1_CAP_CH2", AFE_CONN53,
+-				    I_PCM_1_CAP_CH2, 1, 0),
+-	SOC_DAPM_SINGLE_AUTODISABLE("PCM_2_CAP_CH2", AFE_CONN53,
+-				    I_PCM_2_CAP_CH2, 1, 0),
+-};
++static const struct snd_kcontrol_new mtk_adda_dl_ch1_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN3, I_DL1_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH1", AFE_CONN3, I_DL12_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN3, I_DL2_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN3, I_DL3_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH1", AFE_CONN3_1, I_DL4_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH1", AFE_CONN3_1, I_DL5_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH1", AFE_CONN3_1, I_DL6_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL7_CH1", AFE_CONN3_1, I_DL7_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL8_CH1", AFE_CONN3_1, I_DL8_CH1, 1, 0),
++};
++
++static const struct snd_kcontrol_new mtk_adda_dl_ch2_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN4, I_DL1_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN4, I_DL1_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH2", AFE_CONN4, I_DL12_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN4, I_DL2_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2", AFE_CONN4, I_DL2_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN4, I_DL3_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH2", AFE_CONN4, I_DL3_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH2", AFE_CONN4_1, I_DL4_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH2", AFE_CONN4_1, I_DL5_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH2", AFE_CONN4_1, I_DL6_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL7_CH2", AFE_CONN4_1, I_DL7_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL8_CH2", AFE_CONN4_1, I_DL8_CH2, 1, 0),
++};
++
++static const struct snd_kcontrol_new mtk_adda_dl_ch3_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN52, I_DL1_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH1", AFE_CONN52, I_DL12_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN52, I_DL2_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN52, I_DL3_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH1", AFE_CONN52_1, I_DL4_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH1", AFE_CONN52_1, I_DL5_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH1", AFE_CONN52_1, I_DL6_CH1, 1, 0),
++};
++
++static const struct snd_kcontrol_new mtk_adda_dl_ch4_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN53, I_DL1_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN53, I_DL1_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL12_CH2", AFE_CONN53, I_DL12_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN53, I_DL2_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2", AFE_CONN53, I_DL2_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH1", AFE_CONN53, I_DL3_CH1, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL3_CH2", AFE_CONN53, I_DL3_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH2", AFE_CONN53_1, I_DL4_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL5_CH2", AFE_CONN53_1, I_DL5_CH2, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL6_CH2", AFE_CONN53_1, I_DL6_CH2, 1, 0),
++};
+ 
+ static const struct snd_kcontrol_new mtk_stf_ch1_mix[] = {
+ 	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1", AFE_CONN19,
+@@ -332,8 +266,7 @@
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
+-		mt6877_afe_gpio_request(afe, true, MT6877_DAI_ADDA, 1);
+-
++
+ 		/* update setting to dmic */
+ 		if (mtkaif_dmic) {
+ 			/* mtkaif_rxif_data_mode = 1, dmic */
+@@ -350,8 +283,7 @@
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		/* should delayed 1/fs(smallest is 8k) = 125us before afe off */
+ 		udelay(125);
+-		mt6877_afe_gpio_request(afe, false, MT6877_DAI_ADDA, 1);
+-
++
+ 		/* reset dmic */
+ 		afe_priv->mtkaif_dmic = 0;
+ 		break;
+@@ -378,8 +310,7 @@
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
+-		mt6877_afe_gpio_request(afe, true, MT6877_DAI_ADDA_CH34, 1);
+-
++
+ 		/* update setting to dmic */
+ 		if (mtkaif_dmic) {
+ 			/* mtkaif_rxif_data_mode = 1, dmic */
+@@ -408,8 +339,7 @@
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		/* should delayed 1/fs(smallest is 8k) = 125us before afe off */
+ 		udelay(125);
+-		mt6877_afe_gpio_request(afe, false, MT6877_DAI_ADDA_CH34, 1);
+-
++
+ 		/* reset dmic */
+ 		afe_priv->mtkaif_dmic_ch34 = 0;
+ 
+@@ -450,23 +380,7 @@
+ 	return 0;
+ }
+ 
+-static bool is_adda_mtkaif_need_phase_delay(struct mt6877_afe_private *afe_priv)
+-{
+-	if (mt6877_afe_gpio_is_prepared(MT6877_AFE_GPIO_DAT_MISO0_ON) &&
+-	    afe_priv->mtkaif_chosen_phase[0] < 0) {
+-		AUDIO_AEE("adda mtkaif miso0 calib fail");
+-		return false;
+-	}
+-
+-	if (mt6877_afe_gpio_is_prepared(MT6877_AFE_GPIO_DAT_MISO1_ON) &&
+-	    afe_priv->mtkaif_chosen_phase[1] < 0) {
+-		AUDIO_AEE("adda mtkaif miso1 calib fail");
+-		return false;
+-	}
+-
+-	return true;
+-}
+-
++/* All three MTKAIF lanes were calibrated by the machine driver. */
+ static int mtk_adda_mtkaif_cfg_event(struct snd_soc_dapm_widget *w,
+ 				     struct snd_kcontrol *kcontrol,
+ 				     int event)
+@@ -494,26 +408,7 @@
+ 					   MTKAIF_RXIF_CLKINV_ADC_MASK_SFT,
+ 					   0x1 << MTKAIF_RXIF_CLKINV_ADC_SFT);
+ 
+-			/* This event align the phase of every miso pin */
+-			/* If only 1 miso is used, there is no need to do phase delay. */
+-			if (strcmp(w->name, "ADDA_MTKAIF_CFG") == 0 &&
+-			    !is_adda_mtkaif_need_phase_delay(afe_priv)) {
+-				dev_warn(afe->dev,
+-					 "%s(), check adda mtkaif_chosen_phase[0/1]:%d/%d\n",
+-					 __func__,
+-					 afe_priv->mtkaif_chosen_phase[0],
+-					 afe_priv->mtkaif_chosen_phase[1]);
+-				break;
+-			} else if (strcmp(w->name, "ADDA6_MTKAIF_CFG") == 0 &&
+-				   afe_priv->mtkaif_chosen_phase[2] < 0) {
+-				AUDIO_AEE("adda6 mtkaif calib fail");
+-				dev_warn(afe->dev,
+-					 "%s(), check adda6 mtkaif_chosen_phase[2]:%d\n",
+-					 __func__,
+-					 afe_priv->mtkaif_chosen_phase[2]);
+-				break;
+-			}
+-
++
+ 			/* set delay for ch12 to align phase of miso0 and miso1 */
+ 			if (afe_priv->mtkaif_phase_cycle[0] >=
+ 			    afe_priv->mtkaif_phase_cycle[1]) {
+@@ -577,91 +472,41 @@
+ 	return 0;
+ }
+ 
+-static int mtk_adda_dl_event(struct snd_soc_dapm_widget *w,
+-			     struct snd_kcontrol *kcontrol,
+-			     int event)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-
+-	dev_info(afe->dev, "%s(), name %s, event 0x%x\n",
+-		 __func__, w->name, event);
+-
+-	switch (event) {
+-	case SND_SOC_DAPM_PRE_PMU:
+-		mt6877_afe_gpio_request(afe, true, MT6877_DAI_ADDA, 0);
+-		break;
+-	case SND_SOC_DAPM_POST_PMD:
+-		/* should delayed 1/fs(smallest is 8k) = 125us before afe off */
+-		udelay(125);
+-		mt6877_afe_gpio_request(afe, false, MT6877_DAI_ADDA, 0);
+-		break;
+-	default:
+-		break;
+-	}
+-
+-	return 0;
+-}
+-
+-static int mtk_adda_ch34_dl_event(struct snd_soc_dapm_widget *w,
+-				  struct snd_kcontrol *kcontrol,
+-				  int event)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-
+-	dev_info(afe->dev, "%s(), name %s, event 0x%x\n",
+-		 __func__, w->name, event);
+-
+-	switch (event) {
+-	case SND_SOC_DAPM_PRE_PMU:
+-		mt6877_afe_gpio_request(afe, true, MT6877_DAI_ADDA_CH34, 0);
+-		break;
+-	case SND_SOC_DAPM_POST_PMD:
+-		/* should delayed 1/fs(smallest is 8k) = 125us before afe off */
+-		udelay(125);
+-		mt6877_afe_gpio_request(afe, false, MT6877_DAI_ADDA_CH34, 0);
+-		break;
+-	default:
+-		break;
+-	}
+-
+-	return 0;
+-}
+-
+-/* stf */
+-static int stf_positive_gain_get(struct snd_kcontrol *kcontrol,
+-				 struct snd_ctl_elem_value *ucontrol)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-
+-	ucontrol->value.integer.value[0] = afe_priv->stf_positive_gain_db;
+-	return 0;
+-}
+-
+-static int stf_positive_gain_set(struct snd_kcontrol *kcontrol,
+-				 struct snd_ctl_elem_value *ucontrol)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-	int gain_db = ucontrol->value.integer.value[0];
+-
+-	afe_priv->stf_positive_gain_db = gain_db;
+-
+-	if (gain_db >= 0 && gain_db <= 24) {
+-		regmap_update_bits(afe->regmap,
+-				   AFE_SIDETONE_GAIN,
+-				   POSITIVE_GAIN_MASK_SFT,
+-				   (gain_db / 6) << POSITIVE_GAIN_SFT);
+-	} else {
+-		dev_warn(afe->dev, "%s(), gain_db %d invalid\n",
+-			 __func__, gain_db);
+-	}
+-	return 0;
+-}
++static int mtk_adda_dl_event(struct snd_soc_dapm_widget *w,
++			     struct snd_kcontrol *kcontrol, int event)
++{
++	/* Drain one 8 kHz sample before switching off the shared interface. */
++	if (event == SND_SOC_DAPM_POST_PMD)
++		usleep_range(125, 150);
++	return 0;
++}
++
++/* stf */
++static int stf_positive_gain_get(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt6877_afe_private *afe_priv = afe->platform_priv;
++
++	ucontrol->value.integer.value[0] = afe_priv->stf_positive_gain_db;
++	return 0;
++}
++
++static int stf_positive_gain_set(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt6877_afe_private *afe_priv = afe->platform_priv;
++	int gain_db = ucontrol->value.integer.value[0];
++	if (gain_db < 0 || gain_db > 24)
++		return -EINVAL;
++	afe_priv->stf_positive_gain_db = gain_db;
++	return regmap_update_bits(afe->regmap, AFE_SIDETONE_GAIN,
++				  POSITIVE_GAIN_MASK_SFT,
++				  (gain_db / 6) << POSITIVE_GAIN_SFT);
++}
+ 
+ /* mtkaif dmic */
+ static const char * const mt6877_adda_off_on_str[] = {
+@@ -676,72 +521,72 @@
+ static int mt6877_adda_dmic_get(struct snd_kcontrol *kcontrol,
+ 				struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-
+-	ucontrol->value.integer.value[0] = afe_priv->mtkaif_dmic;
+-	return 0;
+-}
+-
+-static int mt6877_adda_dmic_set(struct snd_kcontrol *kcontrol,
+-				struct snd_ctl_elem_value *ucontrol)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
+-	int dmic_on;
+-
+-	if (ucontrol->value.enumerated.item[0] >= e->items)
+-		return -EINVAL;
+-
+-	dmic_on = ucontrol->value.integer.value[0];
+-
+-	dev_info(afe->dev, "%s(), kcontrol name %s, dmic_on %d\n",
+-		 __func__, kcontrol->id.name, dmic_on);
+-
+-	afe_priv->mtkaif_dmic = dmic_on;
+-	afe_priv->mtkaif_dmic_ch34 = dmic_on;
+-	return 0;
+-}
+-
+-static int mt6877_adda6_only_get(struct snd_kcontrol *kcontrol,
+-				 struct snd_ctl_elem_value *ucontrol)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-
+-	ucontrol->value.integer.value[0] = afe_priv->mtkaif_adda6_only;
+-	return 0;
+-}
+-
+-static int mt6877_adda6_only_set(struct snd_kcontrol *kcontrol,
+-				 struct snd_ctl_elem_value *ucontrol)
+-{
+-	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
+-	int mtkaif_adda6_only;
+-
+-	if (ucontrol->value.enumerated.item[0] >= e->items)
+-		return -EINVAL;
+-
+-	mtkaif_adda6_only = ucontrol->value.integer.value[0];
+-
+-	dev_info(afe->dev, "%s(), kcontrol name %s, mtkaif_adda6_only %d\n",
+-		 __func__, kcontrol->id.name, mtkaif_adda6_only);
+-
+-	afe_priv->mtkaif_adda6_only = mtkaif_adda6_only;
+-	return 0;
+-}
+-
+-static const struct snd_kcontrol_new mtk_adda_controls[] = {
+-	SOC_SINGLE("Sidetone_Gain", AFE_SIDETONE_GAIN,
+-		   SIDE_TONE_GAIN_SFT, SIDE_TONE_GAIN_MASK, 0),
+-	SOC_SINGLE_EXT("Sidetone_Positive_Gain_dB", SND_SOC_NOPM, 0, 100, 0,
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt6877_afe_private *afe_priv = afe->platform_priv;
++
++	ucontrol->value.enumerated.item[0] = afe_priv->mtkaif_dmic;
++	return 0;
++}
++
++static int mt6877_adda_dmic_set(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt6877_afe_private *afe_priv = afe->platform_priv;
++	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
++	int dmic_on;
++
++	if (ucontrol->value.enumerated.item[0] >= e->items)
++		return -EINVAL;
++
++	dmic_on = ucontrol->value.enumerated.item[0];
++
++	dev_info(afe->dev, "%s(), kcontrol name %s, dmic_on %d\n",
++		 __func__, kcontrol->id.name, dmic_on);
++
++	afe_priv->mtkaif_dmic = dmic_on;
++	afe_priv->mtkaif_dmic_ch34 = dmic_on;
++	return 0;
++}
++
++static int mt6877_adda6_only_get(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt6877_afe_private *afe_priv = afe->platform_priv;
++
++	ucontrol->value.enumerated.item[0] = afe_priv->mtkaif_adda6_only;
++	return 0;
++}
++
++static int mt6877_adda6_only_set(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt6877_afe_private *afe_priv = afe->platform_priv;
++	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
++	int mtkaif_adda6_only;
++
++	if (ucontrol->value.enumerated.item[0] >= e->items)
++		return -EINVAL;
++
++	mtkaif_adda6_only = ucontrol->value.enumerated.item[0];
++
++	dev_info(afe->dev, "%s(), kcontrol name %s, mtkaif_adda6_only %d\n",
++		 __func__, kcontrol->id.name, mtkaif_adda6_only);
++
++	afe_priv->mtkaif_adda6_only = mtkaif_adda6_only;
++	return 0;
++}
++
++static const struct snd_kcontrol_new mtk_adda_controls[] = {
++	SOC_SINGLE("Sidetone_Gain", AFE_SIDETONE_GAIN,
++		   SIDE_TONE_GAIN_SFT, SIDE_TONE_GAIN_MASK, 0),
++	SOC_SINGLE_EXT("Sidetone_Positive_Gain_dB", SND_SOC_NOPM, 0, 24, 0,
+ 		       stf_positive_gain_get, stf_positive_gain_set),
+ 	SOC_SINGLE("ADDA_DL_GAIN", AFE_ADDA_DL_SRC2_CON1,
+ 		   DL_2_GAIN_CTL_PRE_SFT, DL_2_GAIN_CTL_PRE_MASK, 0),
+@@ -1014,7 +859,7 @@
+ 			      SUPPLY_SEQ_ADDA_DL_ON,
+ 			      AFE_ADDA_3RD_DAC_DL_SRC2_CON0,
+ 			      DL_2_SRC_ON_TMP_CTL_PRE_SFT, 0,
+-			      mtk_adda_ch34_dl_event,
++			      mtk_adda_dl_event,
+ 			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+ 
+ 	SND_SOC_DAPM_SUPPLY_S("ADDA Capture Enable", SUPPLY_SEQ_ADDA_UL_ON,
+@@ -1088,7 +933,12 @@
+ 	SND_SOC_DAPM_OUTPUT("STF_OUTPUT"),
+ 
+ 	/* clock */
+-	SND_SOC_DAPM_CLOCK_SUPPLY("top_mux_audio_h"),
++	SND_SOC_DAPM_CLOCK_SUPPLY("top_mux_aud_2"),
++	SND_SOC_DAPM_CLOCK_SUPPLY("aud_apll2_tuner_clk"),
++	SND_SOC_DAPM_CLOCK_SUPPLY("aud_24m_clk"),
++	SND_SOC_DAPM_SUPPLY("APLL2", SND_SOC_NOPM, 0, 0, mt6877_apll2_event,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_CLOCK_SUPPLY("top_mux_audio_h"),
+ 
+ 	SND_SOC_DAPM_CLOCK_SUPPLY("aud_dac_clk"),
+ 	SND_SOC_DAPM_CLOCK_SUPPLY("aud_dac_hires_clk"),
+@@ -1114,30 +964,26 @@
+ 
+ 	adda_priv = get_adda_priv_by_name(afe, w->name);
+ 
+-	if (!adda_priv) {
+-		AUDIO_AEE("adda_priv == NULL");
+-		return 0;
+-	}
+-
+-	return (adda_priv->dl_rate > HIRES_THRESHOLD) ? 1 : 0;
+-}
+-
+-static int mtk_afe_adc_hires_connect(struct snd_soc_dapm_widget *source,
+-				     struct snd_soc_dapm_widget *sink)
+-{
+-	struct snd_soc_dapm_widget *w = source;
+-	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
+-	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+-	struct mtk_afe_adda_priv *adda_priv;
+-
+-	adda_priv = get_adda_priv_by_name(afe, w->name);
+-
+-	if (!adda_priv) {
+-		AUDIO_AEE("adda_priv == NULL");
+-		return 0;
+-	}
+-
+-	return (adda_priv->ul_rate > HIRES_THRESHOLD) ? 1 : 0;
++	if (!adda_priv)
++		return 0;
++
++	return (adda_priv->dl_rate > HIRES_THRESHOLD) ? 1 : 0;
++}
++
++static int mtk_afe_adc_hires_connect(struct snd_soc_dapm_widget *source,
++				     struct snd_soc_dapm_widget *sink)
++{
++	struct snd_soc_dapm_widget *w = source;
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_adda_priv *adda_priv;
++
++	adda_priv = get_adda_priv_by_name(afe, w->name);
++
++	if (!adda_priv)
++		return 0;
++
++	return (adda_priv->ul_rate > HIRES_THRESHOLD) ? 1 : 0;
+ }
+ 
+ static const struct snd_soc_dapm_route mtk_dai_adda_routes[] = {
+@@ -1268,8 +1114,10 @@
+ 	{"ADDA CH34 Capture Enable", NULL, "aud_adda6_adc_hires_clk",
+ 	 mtk_afe_adc_hires_connect},
+ 
+-	/* hires source from apll1 */
+-	{"top_mux_audio_h", NULL, APLL2_W_NAME},
++	{"APLL2", NULL, "top_mux_aud_2"},
++	{"APLL2", NULL, "aud_24m_clk"},
++	{"APLL2", NULL, "aud_apll2_tuner_clk"},
++	{"top_mux_audio_h", NULL, "APLL2"},
+ 
+ 	{"aud_dac_hires_clk", NULL, "top_mux_audio_h"},
+ 	{"aud_3rd_dac_hires_clk", NULL, "top_mux_audio_h"},
+@@ -1294,10 +1142,8 @@
+ 		 substream->stream,
+ 		 rate);
+ 
+-	if (!adda_priv) {
+-		AUDIO_AEE("adda_priv == NULL");
+-		return -EINVAL;
+-	}
++	if (!adda_priv)
++		return -EINVAL;
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+ 		unsigned int dl_src2_con0 = 0;
+@@ -1576,9 +1422,7 @@
+ {
+ 	struct mtk_base_afe_dai *dai;
+ 	struct mt6877_afe_private *afe_priv = afe->platform_priv;
+-	int ret;
+-
+-	dev_info(afe->dev, "%s()\n", __func__);
++
+ 
+ 	dai = devm_kzalloc(afe->dev, sizeof(*dai), GFP_KERNEL);
+ 	if (!dai)
+@@ -1596,17 +1440,11 @@
+ 	dai->dapm_routes = mtk_dai_adda_routes;
+ 	dai->num_dapm_routes = ARRAY_SIZE(mtk_dai_adda_routes);
+ 
+-	/* set dai priv */
+-	ret = mt6877_dai_set_priv(afe, MT6877_DAI_ADDA,
+-				  sizeof(struct mtk_afe_adda_priv), NULL);
+-	if (ret)
+-		return ret;
+-
+-	ret = mt6877_dai_set_priv(afe, MT6877_DAI_ADDA_CH34,
+-				  sizeof(struct mtk_afe_adda_priv), NULL);
+-	if (ret)
+-		return ret;
+-
++	afe_priv->dai_priv[MT6877_DAI_ADDA] = devm_kzalloc_obj(afe->dev, struct mtk_afe_adda_priv);
++	afe_priv->dai_priv[MT6877_DAI_ADDA_CH34] = devm_kzalloc_obj(afe->dev, struct mtk_afe_adda_priv);
++	if (!afe_priv->dai_priv[MT6877_DAI_ADDA] || !afe_priv->dai_priv[MT6877_DAI_ADDA_CH34])
++		return -ENOMEM;
++
+ 	/* ap dmic priv share with adda */
+ 	afe_priv->dai_priv[MT6877_DAI_AP_DMIC] =
+ 		afe_priv->dai_priv[MT6877_DAI_ADDA];

@@ -10,9 +10,9 @@ make_kernel() {
 make_kernel rustavailable
 cat port/android.config port/mt6877/mt6877.config port/touch/touch.config port/display/display.config \
     port/usb/usb.config port/gpu/gpu.config port/nfc/nfc.config port/haptic/haptic.config \
-    port/tee/tee.config > work/requested.config
-# The virtual USB link and display live only in the CI initramfs.
-printf '%s\n' CONFIG_USB_DUMMY_HCD=m CONFIG_DRM_VKMS=m >> work/requested.config
+    port/tee/tee.config port/audio/audio.config > work/requested.config
+# The virtual USB, display and audio links live only in the CI initramfs.
+printf '%s\n' CONFIG_USB_DUMMY_HCD=m CONFIG_DRM_VKMS=m CONFIG_SND_ALOOP=m >> work/requested.config
 make_kernel KCONFIG_ALLCONFIG="$PWD/work/requested.config" alldefconfig
 cp "$out/.config" work/logs/kernel.config
 # Hidden options and changed Kconfig dependencies can silently drop requested drivers.
@@ -34,6 +34,8 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     DRM_MEDIATEK DRM_MEDIATEK_PISSARRO_HWC DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM \
     MALI_BIFROST MALI_REAL_HW COMMON_CLK_MT6877_MFGCFG MTK_SCPSYS_PM_DOMAINS SYNC_FILE \
     NFC_PN553_DEVICES INPUT_AW8697_HAPTIC_K16 \
+    PM COMMON_CLK_MT6877_AUDSYS SND_SOC_MT6877 SND_SOC_MT6359 SND_SOC_MT6359_ACCDET \
+    MEDIATEK_MT6359_AUXADC SND_DYNAMIC_MINORS SND_JACK_INPUT_DEV SND_PCM SND_TIMER SND_PCM_TIMER \
     ZONE_DMA RPMB MICROTRUST_TEE_SUPPORT MICROTRUST_TZ_DRIVER MICROTRUST_VFS_DRIVER \
     MICROTRUST_FP_DRIVER MICROTRUST_KEYMASTER_DRIVER \
     MTK_IOMMU RUST ANDROID_BINDER_IPC_RUST BOOT_CONFIG SECURITY_SELINUX TRACEPOINTS EVENT_TRACING \
@@ -56,6 +58,7 @@ done
 [[ $missing == 0 ]]
 grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
 grep -qx 'CONFIG_DRM_VKMS=m' "$out/.config"
+grep -qx 'CONFIG_SND_ALOOP=m' "$out/.config"
 grep -qx 'CONFIG_DRM_GEM_SHMEM_HELPER=m' "$out/.config"
 grep -qx '# CONFIG_DEVTMPFS is not set' "$out/.config"
 grep -qx 'CONFIG_MALI_PLATFORM_NAME="mt6877"' "$out/.config"
@@ -79,6 +82,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_lvts.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o \
+    drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \
     drivers/misc/mediatek/teei/400/ drivers/misc/rpmb-core.o drivers/ufs/core/ufs-rpmb.o \
     drivers/gpu/drm/mediatek/ drivers/gpu/drm/vkms/ drivers/gpu/drm/panel/ drivers/gpu/arm/bifrost/
 echo '::endgroup::'
