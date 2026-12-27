@@ -6,6 +6,7 @@
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pm_domain.h>
@@ -35,6 +36,10 @@ static struct device *domain;
 static struct platform_device *host;
 static bool powered;
 static int start_result;
+static DEFINE_MUTEX(load_lock);
+static bool load_queued;
+static void load_firmware(struct work_struct *work);
+static DECLARE_WORK(load, load_firmware);
 static DECLARE_COMPLETION(started);
 static BLOCKING_NOTIFIER_HEAD(display_chain);
 
@@ -87,6 +92,20 @@ static int suspend_changed(struct notifier_block *nb, unsigned long event, void 
 
 static struct notifier_block suspend = { .notifier_call = suspend_changed };
 
+/* Xiaomi's class-core conninfra_loader opens the node with vendor mounted
+ * and ueventd running. Issuing the query from probe can time out before
+ * coldboot, consuming the driver's only initialization attempt.
+ */
+static int conn_open(struct inode *inode, struct file *file)
+{
+	guard(mutex)(&load_lock);
+	if (!load_queued) {
+		load_queued = true;
+		schedule_work(&load);
+	}
+	return 0;
+}
+
 /* No register mappings or firmware buffers are exported through this ABI. */
 static long conn_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
@@ -110,6 +129,7 @@ static long conn_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 
 static const struct file_operations conn_fops = {
 	.owner = THIS_MODULE,
+	.open = conn_open,
 	.unlocked_ioctl = conn_ioctl,
 	.compat_ioctl = conn_ioctl,
 };
@@ -239,7 +259,6 @@ static void load_firmware(struct work_struct *work)
 		dev_err(&host->dev, "MT6635 startup failed: %d\n", start_result);
 	complete_all(&started);
 }
-static DECLARE_WORK(load, load_firmware);
 
 static int pissarro_probe(struct platform_device *pdev)
 {
@@ -289,10 +308,6 @@ static int pissarro_probe(struct platform_device *pdev)
 	ret = misc_register(&loader);
 	if (ret)
 		goto unmap;
-	/* The stock firmware is mounted after initcalls. Never block PID 1
-	 * waiting for ueventd, which services firmware-class coldplug.
-	 */
-	schedule_work(&load);
 	return 0;
 unmap:
 	consys_reg_mng_deinit();
