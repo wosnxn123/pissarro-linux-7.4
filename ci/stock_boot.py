@@ -35,8 +35,8 @@ def check_boot_images(root, disk, start, partition):
     payload = root / "unsigned-payload"
     extracted = root / "repacked"
     tables = sorted(Path("dist").glob("*-base.dtb.table"))
-    if len(tables) != 3:
-        raise ValueError("expected headless and two K16 base tables")
+    if len(tables) != 4:
+        raise ValueError("expected headless, LK-selected and two fixed K16 base tables")
     for table in tables:
         args[args.index("--dtb") + 1] = table
         subprocess.run([sys.executable, "work/mkbootimg.py", *args, "--output", payload], check=True)

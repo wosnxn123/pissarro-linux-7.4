@@ -3,9 +3,9 @@
 #include "mediatek/mt6877.dts"
 #include <dt-bindings/input/linux-event-codes.h>
 
-#if defined(PISSARRO_PANEL_K16_38_0C_0A) && defined(PISSARRO_PANEL_K16_38_0E_0B)
-#error Select only the panel actually fitted to the handset
-#elif defined(PISSARRO_PANEL_K16_38_0C_0A) || defined(PISSARRO_PANEL_K16_38_0E_0B)
+#if defined(PISSARRO_PANEL_K16_38_0C_0A) + defined(PISSARRO_PANEL_K16_38_0E_0B) + defined(PISSARRO_PANEL_LK) > 1
+#error Select only one K16 policy
+#elif defined(PISSARRO_PANEL_K16_38_0C_0A) || defined(PISSARRO_PANEL_K16_38_0E_0B) || defined(PISSARRO_PANEL_LK)
 #define PISSARRO_K16_DISPLAY
 #endif
 

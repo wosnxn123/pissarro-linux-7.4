@@ -15,7 +15,9 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/of_graph.h>
 #include <linux/regulator/consumer.h>
+#include <linux/string.h>
 
 #include <drm/display/drm_dsc.h>
 #include <drm/drm_atomic_helper.h>
@@ -24,6 +26,8 @@
 #include <drm/drm_connector.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
+
+#include "panel-xiaomi-k16-lk.h"
 
 struct k16_panel {
 	struct drm_bridge bridge;
@@ -452,6 +456,44 @@ static const struct drm_bridge_funcs k16_bridge_funcs = {
 	.atomic_post_disable = k16_post_disable,
 };
 
+/* Both panel nodes share the GPIOs and regulator. LK patches the DSI
+ * endpoint after applying DTBO. An unpatched DTBO points at panel 1,
+ * so the link alone cannot identify the glass.
+ */
+static bool k16_selected(struct mipi_dsi_device *dsi, bool is_0c_0a)
+{
+	struct device_node *host = dsi->host->dev->of_node;
+	bool automatic = of_property_read_bool(host, "xiaomi,lk-panel-selection");
+	const unsigned char *tag;
+	const char *name;
+	u32 found;
+	int len;
+
+	if (automatic) {
+		struct device_node *remote = of_graph_get_remote_node(host, 0, 0);
+		bool routed = remote && remote == dsi->dev.of_node;
+
+		of_node_put(remote);
+		if (!routed)
+			return false;
+	}
+
+	/* Even a manually selected DT must not contradict an LK identification. */
+	if (!of_chosen)
+		return !automatic;
+	if (of_property_present(of_chosen, "atag,videolfb")) {
+		tag = of_get_property(of_chosen, "atag,videolfb", &len);
+		return k16_lk_tag_matches(tag, len, is_0c_0a);
+	}
+	if (!of_property_present(of_chosen, "atag,videolfb-lcmname") &&
+	    !of_property_present(of_chosen, "atag,videolfb-islcmfound"))
+		return !automatic;
+	if (of_property_read_u32(of_chosen, "atag,videolfb-islcmfound", &found) || found != 1)
+		return false;
+	name = of_get_property(of_chosen, "atag,videolfb-lcmname", &len);
+	return k16_lk_name_matches(name, len, is_0c_0a);
+}
+
 static int k16_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
@@ -460,15 +502,19 @@ static int k16_probe(struct mipi_dsi_device *dsi)
 		.max_brightness = 2047,
 		.brightness = 512,
 	};
+	bool is_0c_0a = of_device_is_compatible(dev->of_node, "k16_38_0c_0a_dsc_vdo,lcm");
 	struct k16_panel *ctx;
 	int ret;
+
+	if (!k16_selected(dsi, is_0c_0a))
+		return -ENODEV;
 
 	ctx = devm_drm_bridge_alloc(dev, struct k16_panel, bridge, &k16_bridge_funcs);
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
 	ctx->dsi = dsi;
-	ctx->is_0c_0a = of_device_is_compatible(dev->of_node, "k16_38_0c_0a_dsc_vdo,lcm");
+	ctx->is_0c_0a = is_0c_0a;
 	mutex_init(&ctx->lock);
 	ctx->bridge.of_node = dev->of_node;
 	ctx->bridge.type = DRM_MODE_CONNECTOR_DSI;

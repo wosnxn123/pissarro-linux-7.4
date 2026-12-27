@@ -24,8 +24,9 @@ compile_tree() {
 }
 
 compile_tree "$dts/mediatek/pissarro.dts" dist/pissarro.dtbo
-boards=(pissarro pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b)
+boards=(pissarro pissarro-k16-lk pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b)
 compile_tree port/mt6877/pissarro.dts dist/pissarro-base.dtb
+compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-lk-base.dtb -DPISSARRO_PANEL_LK
 compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0c-0a-base.dtb -DPISSARRO_PANEL_K16_38_0C_0A
 compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0e-0b-base.dtb -DPISSARRO_PANEL_K16_38_0E_0B
 
@@ -36,15 +37,7 @@ curl -fsSL --retry 3 --retry-max-time 120 --max-filesize 12020 --range 39202616-
 python3 ci/dt_table.py
 
 check_board() {
-    local board=$1 tree=$2 active inactive compatible rail infra
-    case $board in
-        pissarro-k16-38-0c-0a)
-            active=panel1@0 inactive=panel2@1
-            compatible='k16_38_0c_0a_dsc_vdo,lcm' ;;
-        pissarro-k16-38-0e-0b)
-            active=panel2@1 inactive=panel1@0
-            compatible='k16_38_0e_0b_dsc_vdo,lcm' ;;
-    esac
+    local board=$1 tree=$2 rail infra
     expect() {
         local actual
         actual=$(fdtget -t "$1" "$tree" "$2" "$3")
@@ -206,11 +199,32 @@ THERMISTORS
         expect s /dsi@14013000 compatible mediatek,dsi0
     else
         expect s /dsi@14013000 compatible 'mediatek,dsi0 mediatek,mt6877-dsi'
-        expect s "/dsi@14013000/$inactive" status disabled
-        expect s "/dsi@14013000/$active" status okay
-        expect s "/dsi@14013000/$active" compatible "$compatible"
+        local dsi=/dsi@14013000 link panel variant compatible
+        link=$(fdtget -t i "$tree" "$dsi/ports/port/endpoint" phandle)
+        # Before LK patches it, the graph always routes to the first panel.
+        expect i "$dsi/ports/port/endpoint" remote-endpoint "$(fdtget -t i "$tree" "$dsi/panel1@0/port/endpoint" phandle)"
+        if [[ $board == pissarro-k16-lk ]]; then
+            expect x "$dsi" xiaomi,lk-panel-selection ''
+        elif fdtget "$tree" "$dsi" xiaomi,lk-panel-selection 2>/dev/null; then
+            echo "$board: unexpected automatic panel selection" >&2
+            exit 1
+        fi
         rail=$(fdtget -t i "$tree" /pwrap@10026000/mt6359-pmic/regulators/ldo_vibr phandle)
-        expect i "/dsi@14013000/$active" vci-supply "$rail"
+        while read -r panel variant compatible; do
+            expect s "$dsi/$panel" compatible "$compatible"
+            expect i "$dsi/$panel/port/endpoint" remote-endpoint "$link"
+            if [[ $board == pissarro-k16-lk || $board == pissarro-k16-38-"$variant" ]]; then
+                expect s "$dsi/$panel" status okay
+                expect i "$dsi/$panel" vci-supply "$rail"
+                expect i "$dsi/$panel" vddi-enable-gpios "$pio 108 0"
+                expect i "$dsi/$panel" reset-gpios "$pio 40 0"
+            else
+                expect s "$dsi/$panel" status disabled
+            fi
+        done <<'PANELS'
+panel1@0 0c-0a k16_38_0c_0a_dsc_vdo,lcm
+panel2@1 0e-0b k16_38_0e_0b_dsc_vdo,lcm
+PANELS
         expect s /m4u@14016000 compatible mediatek,mt6877-iommu-mm
     fi
 }

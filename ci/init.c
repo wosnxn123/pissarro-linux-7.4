@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "device_node.h"
+#include "../port/display/linux/drivers/gpu/drm/panel/panel-xiaomi-k16-lk.h"
 #include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
@@ -187,6 +188,33 @@ static void check_rtc(void)
 	puts("PL031 RTC to wall clock, alarm readback and disarm passed");
 }
 
+static void check_k16(void)
+{
+	const char *names[] = { "k16_38_0e_0b_dsc_vdo", "k16_38_0c_0a_dsc_vdo" };
+	unsigned char tag[64] = { [8] = 1 };
+
+	for (int id = 0; id < 2; ++id) {
+		int size = 20 + strlen(names[id]) + 1;
+
+		memcpy(tag + 20, names[id], size - 20);
+		if (!k16_lk_tag_matches(tag, size, id) || k16_lk_tag_matches(tag, size, !id) ||
+		    k16_lk_tag_matches(tag, size - 1, id) || k16_lk_tag_matches(tag, 8, id) ||
+		    k16_lk_tag_matches(NULL, 0, id))
+			fail("LK K16 identity or tag bounds");
+		tag[8] = 0;
+		if (k16_lk_tag_matches(tag, size, id))
+			fail("unconnected K16 selected");
+		tag[8] = 1;
+		tag[size - 1] = 'x';
+		if (k16_lk_tag_matches(tag, sizeof(tag), id))
+			fail("unexpected K16 suffix");
+	}
+	if (!k16_lk_name_matches("dsi_k16_38_0c_0a_dsc_vdo", sizeof("dsi_k16_38_0c_0a_dsc_vdo"), 1) ||
+	    !k16_lk_name_matches("k16_38_0e_0b_dsc_vdo_lcm_drv", sizeof("k16_38_0e_0b_dsc_vdo_lcm_drv"), 0))
+		fail("LK K16 alternate names");
+	puts("K16: both LK identities, mismatches, absent display and truncated tags passed");
+}
+
 static void check_bootinfo(void)
 {
 	const char *mode = "/sys/class/BOOT/BOOT/boot/boot_mode";
@@ -327,6 +355,7 @@ int main(void)
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
 	check_bootinfo();
+	check_k16();
 	check_rtc();
 	check_zram();
 	check_lvts();

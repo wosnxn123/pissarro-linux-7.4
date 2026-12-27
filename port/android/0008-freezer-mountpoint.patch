@@ -1,0 +1,45 @@
+Subject: [PATCH] cgroup: allow Android's v1 freezer mountpoint preparation
+
+Xiaomi's Android 13 cgroups_v1.json puts cgroup2 at /dev/cg2_bpf.
+Before mounting v1 freezer on /sys/fs/cgroup, libprocessgroup applies
+ownership and mode there. The generic always-empty inode returns EPERM
+even to init. Use a regular permanent sysfs directory for this one mount
+point, with normal kernfs setattr, DAC and LSM checks. Do not change
+empty_dir_setattr or the permissions of unrelated mount points.
+
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -1087,7 +1087,15 @@
+ 
+ 	  If you're using cgroup2, say N.
+ 
+-config CGROUP_HUGETLB
++config ANDROID_FREEZER_MOUNTPOINT
++	bool "Allow Android init to prepare a v1 freezer mount at /sys/fs/cgroup"
++	depends on CGROUP_FREEZER && SYSFS
++	help
++	  Use a normal sysfs directory for /sys/fs/cgroup so Android can
++	  set its owner and mode before mounting the legacy freezer. Keep
++	  this off for systems using the normal cgroup2 hierarchy there.
++
++config CGROUP_HUGETLB
+ 	bool "HugeTLB controller"
+ 	depends on HUGETLB_PAGE
+ 	select PAGE_COUNTER
+--- a/kernel/cgroup/cgroup.c
++++ b/kernel/cgroup/cgroup.c
+@@ -6678,7 +6678,13 @@
+ 	hash_add(css_set_table, &init_css_set.hlist,
+ 		 css_set_hash(init_css_set.subsys));
+ 
+-	WARN_ON(sysfs_create_mount_point(fs_kobj, "cgroup"));
++	/* The mount point lives as long as fs_kobj. Android v1 init
++	 * changes its owner and mode before mounting the controller.
++	 */
++	if (IS_ENABLED(CONFIG_ANDROID_FREEZER_MOUNTPOINT))
++		WARN_ON(!kobject_create_and_add("cgroup", fs_kobj));
++	else
++		WARN_ON(sysfs_create_mount_point(fs_kobj, "cgroup"));
+ 	WARN_ON(register_filesystem(&cgroup_fs_type));
+ 	WARN_ON(register_filesystem(&cgroup2_fs_type));
+ 	WARN_ON(!proc_create_single("cgroups", 0, NULL, proc_cgroupstats_show));

@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -59,8 +61,65 @@ static void effective(int min, int max)
 	CHECK(lo == min && hi == max);
 }
 
+#define FREEZER "/sys/fs/cgroup"
+#define FROZEN_GROUP FREEZER "/app"
+#define STATE FROZEN_GROUP "/freezer.state"
+
+static void check_freezer(void)
+{
+	const unsigned long flags = MS_NOSUID | MS_NOEXEC | MS_NODEV;
+	struct stat st;
+	int ready[2], resume[2], status;
+	char state[16], byte;
+	pid_t child;
+
+	/* Xiaomi's cgroups_v1.json still mounts cgroup2 for BPF. Its init
+	 * calls lchown on the existing sysfs directory before mounting v1.
+	 */
+	CHECK(mkdir("/dev/cg2_bpf", 0755) == 0);
+	CHECK(mount("none", "/dev/cg2_bpf", "cgroup2", flags, "memory_recursiveprot") == 0);
+	CHECK(lchown(FREEZER "/.", 1000, 1000) == 0 && chmod(FREEZER, 0755) == 0);
+	CHECK(stat(FREEZER, &st) == 0 && st.st_uid == 1000 && st.st_gid == 1000);
+	CHECK(mount("none", FREEZER, "cgroup", flags, "freezer") == 0);
+	CHECK(mkdir(FROZEN_GROUP, 0755) == 0);
+	CHECK(pipe(ready) == 0 && pipe(resume) == 0);
+	child = fork();
+	CHECK(child >= 0);
+	if (!child) {
+		close(ready[0]);
+		close(resume[1]);
+		set(FROZEN_GROUP "/tasks", "0", 0);
+		CHECK(write(ready[1], "R", 1) == 1);
+		CHECK(read(resume[0], &byte, 1) == 1 && byte == 'T');
+		_exit(0);
+	}
+	close(ready[1]);
+	close(resume[0]);
+	CHECK(read(ready[0], &byte, 1) == 1 && byte == 'R');
+	close(ready[0]);
+	set(STATE, "FROZEN", 0);
+	for (int i = 0; ; i++) {
+		FILE *fp = fopen(STATE, "r");
+
+		CHECK(fp && fscanf(fp, "%15s", state) == 1);
+		fclose(fp);
+		if (!strcmp(state, "FROZEN"))
+			break;
+		CHECK(!strcmp(state, "FREEZING") && i < 500);
+		usleep(10000);
+	}
+	CHECK(write(resume[1], "T", 1) == 1);
+	close(resume[1]);
+	CHECK(waitpid(child, &status, WNOHANG) == 0);
+	set(STATE, "THAWED", 0);
+	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	CHECK(rmdir(FROZEN_GROUP) == 0);
+	puts("Android freezer: cgroup2 coexistence, ownership, v1 freeze and thaw passed");
+}
+
 int main(void)
 {
+	check_freezer();
 	CHECK(mkdir(PROFILE, 0755) == 0);
 	set(TUNE "util.min.pct", "25", 0);
 	set(TUNE "util.max", "768", 0);

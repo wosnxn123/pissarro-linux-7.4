@@ -18,6 +18,7 @@ class StockBoot:
         self.policy = False
         self.second = False
         self.coldboot = False
+        self.cgroups = False
         self.verified = set()
         self.missing = {"/" + name if name != "mi_ext" else "/mnt/vendor/mi_ext" for name in LOGICAL}
         self.managers = {"servicemanager", "hwservicemanager", "vndservicemanager"}
@@ -44,6 +45,8 @@ class StockBoot:
         if self.policy and "init: init second stage started!" in line:
             self.second = True
         if self.second:
+            if "init: processing action (SetupCgroups)" in line:
+                self.cgroups = True
             if "ueventd: Coldboot took " in line:
                 self.coldboot = True
             match = re.search(r"init: starting service '([^']+)'", line)
@@ -68,7 +71,7 @@ class StockBoot:
             # ext4 volume after swap, not fs_mgr's earlier temporary fsck mount.
             if self.swap and f": mounted filesystem {RESCUE_UUID} r/w " in line:
                 self.rescue = True
-        return (self.coldboot and not self.managers and not self.contexts and
+        return (self.coldboot and self.cgroups and not self.managers and not self.contexts and
                 not self.early and not self.overlays and self.swap and self.rescue)
 
 
@@ -120,6 +123,7 @@ def boot(root, uri=None):
                                                    "Failed to verify vbmeta digest", "Top-level vbmeta is disabled",
                                                    "avb_slot_verify failed", "dm-verity device corrupted",
                                                    "Failed to find .fs-verity keyring id", "Failed to setup cgroups",
+                                                   "Failed to setup freezer cgroup", "lchown() failed for /sys/fs/cgroup/.",
                                                    "Optional schedtune cgroup controller is not mounted",
                                                    "Failed to setup schedtune cgroup", 'comm="kdevtmpfs"',
                                                    "Unable to open zram conf", "fs_mgr_swapon_all() failed",
