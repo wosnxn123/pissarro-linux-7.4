@@ -38,7 +38,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev libelf-dev \
             clang-18 llvm-18 libclang-18-dev lld-18 ccache device-tree-compiler \
             gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm \
-            gcc-arm-linux-gnueabihf libc6-dev-armhf-cross e2fsprogs f2fs-tools
+            gcc-arm-linux-gnueabihf libc6-dev-armhf-cross e2fsprogs f2fs-tools \
+            fdisk nbdkit-plugin-python python3-protobuf protobuf-compiler
           echo "KBUILD_BUILD_TIMESTAMP=$(git log -1 --format=%cD)" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: sources
@@ -77,10 +78,16 @@ jobs:
         run: bash ci/kernel.sh
       - name: Boot both LK layouts on QEMU virt and probe Android interfaces
         run: bash ci/boot.sh
-      - name: Run Xiaomi Android 13 init up to first-stage partition discovery (no UFS attached)
+      - name: Boot Xiaomi Android 13 through SELinux and second-stage init on virtual storage
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
-        timeout-minutes: 7
-        run: python3 -u ci/stock_init.py
+        timeout-minutes: 17
+        run: |
+          curl -fsSL --retry 3 --max-time 45 \
+            'https://android.googlesource.com/platform/system/update_engine/+/refs/tags/android-13.0.0_r75/update_metadata.proto?format=TEXT' \
+            | base64 -d > work/update_metadata.proto
+          echo '91a8bf7bc0001c1efa23d31b32e70ecbec10bd01d6fe70dcf258d575e881d16f  work/update_metadata.proto' | sha256sum -c
+          protoc -I work --python_out=work work/update_metadata.proto
+          PYTHONPATH="$PWD/ci:$PWD/work" /usr/bin/python3 -u ci/stock_init.py
       - name: Save incremental compiler cache
         if: ${{ !cancelled() && steps.kernel.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

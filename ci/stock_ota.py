@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Read only authenticated ranges of the pinned Xiaomi OTA into a disposable virt disk."""
+import bz2
+from hashlib import sha256
+import json
+import lzma
+import os
+from pathlib import Path
+from struct import pack, unpack_from
+import subprocess
+
+from dt_table import check_digest
+from update_metadata_pb2 import DeltaArchiveManifest
+
+
+MIB = 1 << 20
+PAYLOAD = 3868
+MANIFEST_SIZE = 233695
+LOGICAL = ("system", "vendor", "product", "system_ext", "mi_ext")
+PHYSICAL = ("boot", "vbmeta", "vbmeta_system", "vbmeta_vendor")
+
+
+def fetch(start, length, digest):
+    # --output lets curl discard partial data before a transient HTTP retry.
+    tmp = Path(os.environ["OTA_WORK"]) / "range"
+    subprocess.run(["curl", "-fsSL", "--max-time", "60", "--retry", "3", "--max-filesize",
+                    str(length), "--range", f"{start}-{start + length - 1}", "-o", tmp,
+                    os.environ["PISSARRO_OTA"]], check=True)
+    data = tmp.read_bytes()
+    check_digest(data, digest)
+    return data
+
+
+def partitions():
+    raw = fetch(PAYLOAD, MANIFEST_SIZE,
+                "f730cfe6a42882c053476ff1aec5b1997fd91a2769fef3c93621e4b5351e24bd")
+    magic, version, length, signature = unpack_from(">4sQQI", raw)
+    if (magic, version, 24 + length + signature) != (b"CrAU", 2, len(raw)):
+        raise ValueError("unexpected full OTA metadata")
+    manifest = DeltaArchiveManifest()
+    manifest.ParseFromString(raw[24:24 + length])
+    if manifest.block_size != 4096:
+        raise ValueError("unexpected OTA block size")
+    return {p.partition_name: p for p in manifest.partitions}
+
+
+def chunk(start, length, digest, kind, size):
+    data = fetch(start, length, digest)
+    if kind == 8:
+        data = lzma.decompress(data)
+    elif kind == 1:
+        data = bz2.decompress(data)
+    elif kind != 0:
+        raise ValueError(f"not a full replacement: {kind}")
+    if len(data) != size:
+        raise ValueError("OTA extent length mismatch")
+    return data
+
+
+def align(size):
+    return (size + MIB - 1) & -MIB
+
+
+def with_checksum(data, pos):
+    return data[:pos] + sha256(data).digest() + data[pos + 32:]
+
+
+def super_metadata(offsets, sizes, total):
+    # Android 13 fs_mgr/liblp/metadata_format.h. Two geometry copies, three
+    # virtual A/B slots and their backups. Source extents are in 512-byte sectors.
+    capacity, slots = 65536, 3
+    geometry = with_checksum(pack("<II32xIII", 0x616C4467, 52, capacity, slots, 4096), 8)
+    groups = [pack("<36sIQ", b"default", 0, 0)]
+    devices = [pack("<QIIQ36sI", MIB // 512, MIB, 0, total, b"super", 0)]
+    entries = []
+    extents = []
+    for i, name in enumerate(LOGICAL):
+        entries.append(pack("<36sIIII", (name + "_a").encode(), 1, i, 1, 0))
+        extents.append(pack("<QIQI", sizes[name] // 512, 0, offsets[name] // 512, 0))
+    tables = b""
+    descriptors = b""
+    for rows in (entries, extents, groups, devices):
+        descriptors += pack("<III", len(tables), len(rows), len(rows[0]))
+        tables += b"".join(rows)
+    header = pack("<IHHI32xI32s", 0x414C5030, 10, 2, 256, len(tables), sha256(tables).digest())
+    header += descriptors + pack("<I124x", 1)
+    slot = (with_checksum(header, 12) + tables).ljust(capacity, b"\0")
+    return bytes(4096) + geometry.ljust(4096, b"\0") * 2 + slot * (slots * 2)
+
+
+def prepare(root):
+    parts = partitions()
+    sizes = {p: parts[p].new_partition_info.size for p in LOGICAL + PHYSICAL}
+    relative = {}
+    total = MIB
+    for p in LOGICAL:
+        relative[p] = total
+        total += align(sizes[p])
+
+    # A separate GPT disk, not an image for the handset. Only metadata is writable
+    # during Android first stage, and all guest writes go to nbdkit's COW layer.
+    layout = {p + "_a": sizes[p] for p in PHYSICAL}
+    layout.update(metadata=32 * MIB, super=total)
+    table = "label: gpt\nunit: sectors\n\n"
+    start = MIB
+    gpt = {}
+    for name, size in layout.items():
+        gpt[name] = start
+        table += f"start={start // 512}, size={size // 512}, name={name}\n"
+        start += align(size)
+    path = root / "disk"
+    with path.open("w+b", buffering=0) as disk:
+        disk.truncate(start + MIB)
+        subprocess.run(["sfdisk", "--no-reread", "--no-tell-kernel", path], input=table,
+                       text=True, check=True)
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-E",
+                        f"offset={gpt['metadata']}", path, str(layout["metadata"] // 4096)], check=True)
+        disk.seek(gpt["super"])
+        disk.write(super_metadata(relative, sizes, total))
+        deferred = []
+        for name in PHYSICAL + LOGICAL:
+            base = gpt["super"] + relative[name] if name in LOGICAL else gpt[name + "_a"]
+            position = 0
+            for index, op in enumerate(parts[name].operations):
+                extent, = op.dst_extents
+                if extent.start_block * 4096 != position:
+                    raise ValueError(f"non-contiguous replacement in {name}")
+                spec = (PAYLOAD + MANIFEST_SIZE + op.data_offset, op.data_length,
+                        op.data_sha256_hash.hex(), op.type, extent.num_blocks * 4096)
+                # Before boot we only need the ramdisk, boot footer and vbmeta chain.
+                if name.startswith("vbmeta") or (name == "boot" and (7 <= index <= 16 or index == 63)):
+                    disk.seek(base + position)
+                    disk.write(chunk(*spec))
+                else:
+                    deferred.append((base + position, spec))
+                position += spec[-1]
+            if position != sizes[name]:
+                raise ValueError(f"incomplete OTA partition {name}")
+        (root / "deferred.json").write_text(json.dumps(deferred))
+        disk.seek(gpt["boot_a"] + 7 * 2 * MIB + 503808)
+        ramdisk = disk.read(19688691)
+        check_digest(ramdisk, "36d56ac503f7a07d97be5a420b89bd80ebbf3c8da0d59370e14795327797bfe6")
+        (root / "ramdisk.gz").write_bytes(ramdisk)
+
+        # Preserve the OEM chain order in the parent descriptor, including
+        # the boot subimage. No disable-verity, permissive or unlock arguments.
+        disk.seek(gpt["boot_a"] + sizes["boot"] - 64)
+        footer, boot_offset, boot_size = unpack_from(">4s16xQQ", disk.read(64))
+        if footer != b"AVBf":
+            raise ValueError("missing boot AVB footer")
+        chain = b""
+        for name in ("vbmeta", "boot", "vbmeta_system", "vbmeta_vendor"):
+            disk.seek(gpt[name + "_a"] + (boot_offset if name == "boot" else 0))
+            data = disk.read(boot_size if name == "boot" else sizes[name])
+            auth, aux = unpack_from(">QQ", data, 12)
+            if data[:4] != b"AVB0" or unpack_from(">I", data, 120)[0]:
+                raise ValueError(f"invalid AVB chain: {name}")
+            chain += data[:256 + auth + aux]
+        digest = "ee8a474b907c6e598b4973a9f4575204fcb7b1f0cecfa88939860e5805d6990a"
+        check_digest(chain, digest)
+        return f"androidboot.vbmeta.size={len(chain)} androidboot.vbmeta.hash_alg=sha256 androidboot.vbmeta.digest={digest}"

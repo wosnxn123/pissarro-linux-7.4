@@ -81,7 +81,10 @@ static void expect_event(int fd, const char *state)
 			continue;
 		for (const char *p = buf; p < buf + n; p += strlen(p) + 1) {
 			if (!strncmp(p, "USB_STATE=", 10)) {
-				CHECK(!strcmp(p + 10, state));
+				if (strcmp(p + 10, state)) {
+					fprintf(stderr, "Expected USB_STATE=%s, got %s\n", state, p);
+					exit(1);
+				}
 				return;
 			}
 		}

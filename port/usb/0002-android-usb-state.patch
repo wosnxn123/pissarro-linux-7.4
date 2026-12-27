@@ -224,17 +224,18 @@ individual UDC bindings. Derive the state from the selected configuration.
  	spin_unlock_irqrestore(&gi->spinlock, flags);
  }
  
-@@ -1920,7 +2040,8 @@
+@@ -1920,7 +2040,10 @@
  		return;
  	}
  
--	composite_reset(gadget);
-+	composite_reset(gadget);
-+	android_usb_update(gi, ANDROID_OFFLINE);
+ 	composite_reset(gadget);
++	/* A bus reset clears the configuration, not the physical link. */
++	if (gi->android.state == ANDROID_CONFIGURED)
++		android_usb_update(gi, ANDROID_CONNECTED);
  	spin_unlock_irqrestore(&gi->spinlock, flags);
  }
  
-@@ -1990,9 +2111,10 @@
+@@ -1990,9 +2113,10 @@
  		struct config_group *group,
  		const char *name)
  {
@@ -248,7 +249,7 @@ individual UDC bindings. Derive the state from the selected configuration.
  	if (!gi)
  		return ERR_PTR(-ENOMEM);
  
-@@ -2047,13 +2169,20 @@
+@@ -2047,13 +2171,20 @@
  	if (!gi->composite.gadget_driver.function)
  		goto out_free_driver_name;
  
@@ -276,7 +277,7 @@ individual UDC bindings. Derive the state from the selected configuration.
  }
  
  static void gadgets_drop(struct config_group *group, struct config_item *item)
-@@ -2097,13 +2226,24 @@
+@@ -2097,13 +2228,24 @@
  
  	config_group_init(&gadget_subsys.su_group);
  
