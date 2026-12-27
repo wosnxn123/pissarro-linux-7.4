@@ -10,6 +10,7 @@ from struct import pack, unpack_from
 import subprocess
 
 from dt_table import check_digest
+from stock_boot import check_boot_images
 from update_metadata_pb2 import DeltaArchiveManifest
 
 
@@ -125,26 +126,27 @@ def prepare(root):
         for name in PHYSICAL + LOGICAL:
             base = gpt["super"] + relative[name] if name in LOGICAL else gpt[name + "_a"]
             position = 0
-            for index, op in enumerate(parts[name].operations):
+            previous = None
+            for op in parts[name].operations:
                 extent, = op.dst_extents
                 if extent.start_block * 4096 != position:
                     raise ValueError(f"non-contiguous replacement in {name}")
                 spec = (PAYLOAD + MANIFEST_SIZE + op.data_offset, op.data_length,
                         op.data_sha256_hash.hex(), op.type, extent.num_blocks * 4096)
-                # Before boot we only need the ramdisk, boot footer and vbmeta chain.
-                if name.startswith("vbmeta") or (name == "boot" and (7 <= index <= 16 or index == 63)):
+                if name in PHYSICAL:
+                    # The boot partition contains many identical compressed padding blocks.
+                    if previous != spec[1:]:
+                        data = chunk(*spec)
+                        previous = spec[1:]
                     disk.seek(base + position)
-                    disk.write(chunk(*spec))
+                    disk.write(data)
                 else:
                     deferred.append((base + position, spec))
                 position += spec[-1]
             if position != sizes[name]:
                 raise ValueError(f"incomplete OTA partition {name}")
         (root / "deferred.json").write_text(json.dumps(deferred))
-        disk.seek(gpt["boot_a"] + 7 * 2 * MIB + 503808)
-        ramdisk = disk.read(19688691)
-        check_digest(ramdisk, "36d56ac503f7a07d97be5a420b89bd80ebbf3c8da0d59370e14795327797bfe6")
-        (root / "ramdisk.gz").write_bytes(ramdisk)
+        check_boot_images(root, disk, gpt["boot_a"], parts["boot"])
 
         # Preserve the OEM chain order in the parent descriptor, including
         # the boot subimage. No disable-verity, permissive or unlock arguments.

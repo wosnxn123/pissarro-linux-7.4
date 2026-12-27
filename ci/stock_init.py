@@ -63,13 +63,15 @@ def boot(root, uri=None):
             "androidboot.force_normal_boot=1")
     cmd = ["timeout", "600" if uri else "60", "qemu-system-aarch64", "-machine", "virt,gic-version=3",
            "-cpu", "max", "-smp", "2", "-m", "2048", "-display", "none", "-monitor", "none",
-           "-serial", "stdio", "-no-reboot", "-nic", "none", "-kernel", "dist/Image-lk.gz",
-           "-initrd", root / "ramdisk.gz"]
+           "-serial", "stdio", "-no-reboot", "-nic", "none", "-kernel", root / "repacked/kernel",
+           "-initrd", root / "repacked/ramdisk"]
     if uri:
         cmd += ["-drive", f"file={uri},format=raw,if=none,id=stock",
                 "-device", "virtio-blk-device,bus=virtio-mmio-bus.0,drive=stock"]
         args += " androidboot.boot_devices=a000000.virtio_mmio androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
-        args += " trace_event=rust_binder:binder_context_manager tp_printk"
+        # Android manages tracefs itself. Use the Binder driver's optional
+        # context-manager log bit (15) in addition to its normal mask (7).
+        args += " binder.debug_mask=0x8007"
     else:
         args += " androidboot.boot_devices=bootdevice"
     cmd += ["-device", "virtio-rng-device", "-append", args]

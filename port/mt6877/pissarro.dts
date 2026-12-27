@@ -26,8 +26,28 @@
 	/delete-property/ kaslr-seed;
 };
 
-&cpu6 { compatible = "arm,cortex-a78"; };
-&cpu7 { compatible = "arm,cortex-a78"; };
+/* The shipping SCP includes its log buffer. The 4.14 defconfig omits
+ * CONFIG_MTK_TINYSYS_SCP_LOGGER_SUPPORT because Kconfig supplies the default.
+ * Reserve the complete firmware allocation independently of Linux logging.
+ */
+&reserved_memory {
+	reserve-memory-scp_share {
+		size = <0 0x320000>;
+	};
+};
+
+/* Compare the two clusters at the same 2 GHz OPP (LL index 0, L index 4)
+ * in Rely's MT6877 B25G upower table. Do not program MCUPM's voltage or
+ * frequency mailbox: its calibration and initial state are firmware-owned.
+ */
+&cpu0 { capacity-dmips-mhz = <269>; };
+&cpu1 { capacity-dmips-mhz = <269>; };
+&cpu2 { capacity-dmips-mhz = <269>; };
+&cpu3 { capacity-dmips-mhz = <269>; };
+&cpu4 { capacity-dmips-mhz = <269>; };
+&cpu5 { capacity-dmips-mhz = <269>; };
+&cpu6 { compatible = "arm,cortex-a78"; capacity-dmips-mhz = <927>; };
+&cpu7 { compatible = "arm,cortex-a78"; capacity-dmips-mhz = <927>; };
 &clk26m { clock-output-names = "clk26m"; };
 &clk32k { clock-output-names = "clk32k"; };
 &infracfg_ao_clk { #reset-cells = <1>; };

@@ -1,67 +1,18 @@
---- a/drivers/android/binder/rust_binder_events.h
-+++ b/drivers/android/binder/rust_binder_events.h
-@@ -15,7 +15,21 @@
+--- a/drivers/android/binder/debug.rs
++++ b/drivers/android/binder/debug.rs
+@@ -30,7 +30,8 @@
+         FreeBuffer = bit_u32(11),
+         InternalRefs = bit_u32(12),
+         PriorityCap = bit_u32(13),
+-        Spinlocks = bit_u32(14),
++        Spinlocks = bit_u32(14),
++        ContextManager = bit_u32(15),
+     }
+ );
  
- #include <linux/tracepoint.h>
- 
--TRACE_EVENT(binder_ioctl,
-+TRACE_EVENT(binder_context_manager,
-+	TP_PROTO(const char *context, bool registered),
-+	TP_ARGS(context, registered),
-+	TP_STRUCT__entry(
-+		__string(context, context)
-+		__field(bool, registered)
-+	),
-+	TP_fast_assign(
-+		__assign_str(context);
-+		__entry->registered = registered;
-+	),
-+	TP_printk("context=%s registered=%d", __get_str(context), __entry->registered)
-+);
-+
-+TRACE_EVENT(binder_ioctl,
- 	TP_PROTO(unsigned int cmd, unsigned long arg),
- 	TP_ARGS(cmd, arg),
- 
---- a/drivers/android/binder/trace.rs
-+++ b/drivers/android/binder/trace.rs
-@@ -8,11 +8,13 @@
- 
- use kernel::bindings::{rust_binder_transaction, task_struct};
- use kernel::error::Result;
--use kernel::ffi::{c_int, c_uint, c_ulong};
--use kernel::task::Task;
--use kernel::tracepoint::declare_trace;
--
--declare_trace! {
-+use kernel::ffi::{c_char, c_int, c_uint, c_ulong};
-+use kernel::str::{CStr, CStrExt};
-+use kernel::task::Task;
-+use kernel::tracepoint::declare_trace;
-+
-+declare_trace! {
-+    unsafe fn binder_context_manager(context: *const c_char, registered: bool);
-     unsafe fn binder_ioctl(cmd: c_uint, arg: c_ulong);
-     unsafe fn binder_ioctl_done(ret: c_int);
-     unsafe fn binder_read_done(ret: c_int);
-@@ -45,7 +47,13 @@
- }
- 
- #[inline]
--pub(crate) fn trace_ioctl(cmd: u32, arg: usize) {
-+pub(crate) fn trace_context_manager(context: &CStr, registered: bool) {
-+    // SAFETY: The tracepoint copies the NUL-terminated name within this call.
-+    unsafe { binder_context_manager(context.as_char_ptr(), registered) }
-+}
-+
-+#[inline]
-+pub(crate) fn trace_ioctl(cmd: u32, arg: usize) {
-     // SAFETY: Always safe to call.
-     unsafe { binder_ioctl(cmd, arg as c_ulong) }
- }
 --- a/drivers/android/binder/context.rs
 +++ b/drivers/android/binder/context.rs
-@@ -124,13 +124,19 @@
+@@ -124,13 +124,27 @@
          }
  
          manager.node = Some(node_ref);
@@ -73,7 +24,11 @@
 -        let node_ref = self.manager.lock().node.take();
 -        drop(node_ref);
 +        manager.uid = Some(caller_uid);
-+        crate::trace::trace_context_manager(&self.name, true);
++        crate::binder_debug!(
++            ContextManager,
++            "binder_context_manager: context={} registered=1",
++            &*self.name
++        );
 +        Ok(())
 +    }
 +
@@ -81,7 +36,11 @@
 +        let mut manager = self.manager.lock();
 +        let node_ref = manager.node.take();
 +        if node_ref.is_some() {
-+            crate::trace::trace_context_manager(&self.name, false);
++            crate::binder_debug!(
++                ContextManager,
++                "binder_context_manager: context={} registered=0",
++                &*self.name
++            );
 +        }
 +        drop(manager);
 +        drop(node_ref);

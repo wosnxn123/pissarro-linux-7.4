@@ -78,14 +78,22 @@ jobs:
         run: bash ci/kernel.sh
       - name: Boot both LK layouts on QEMU virt and probe Android interfaces
         run: bash ci/boot.sh
-      - name: Check Xiaomi Android 13 AVB, mounts, SELinux, ueventd and Binder manager registrations
+      - name: Check Xiaomi boot v2, Android 13 AVB, mounts, SELinux, ueventd and Binder registrations
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
         timeout-minutes: 17
         run: |
-          curl -fsSL --retry 3 --max-time 45 \
-            'https://android.googlesource.com/platform/system/update_engine/+/refs/tags/android-13.0.0_r75/update_metadata.proto?format=TEXT' \
-            | base64 -d > work/update_metadata.proto
-          echo '91a8bf7bc0001c1efa23d31b32e70ecbec10bd01d6fe70dcf258d575e881d16f  work/update_metadata.proto' | sha256sum -c
+          set -o pipefail
+          aosp() {
+            local url="https://android.googlesource.com/platform/system/$1/+/refs/tags/android-13.0.0_r75/$2?format=TEXT"
+            curl -fsSL --retry 3 --max-time 45 -o work/source.b64 "$url"
+            base64 -d work/source.b64 > "work/$2"
+            echo "$3  work/$2" | sha256sum -c
+          }
+          mkdir -p work/gki
+          aosp tools/mkbootimg mkbootimg.py 37d84b3d162e0bc62e36c1f4e1c63c85ea0caa9f29be023eb2f8efe006ad948c
+          aosp tools/mkbootimg unpack_bootimg.py 50ef727dc41402430cf68933eaf5b7c7c71d91d2cc3cf908b2ea8e6e1faa4595
+          aosp tools/mkbootimg gki/generate_gki_certificate.py 6ee0b2e3c3323ae8fccf326bf9a526451eac977005efabf7d129b3063bcfb945
+          aosp update_engine update_metadata.proto 91a8bf7bc0001c1efa23d31b32e70ecbec10bd01d6fe70dcf258d575e881d16f
           protoc -I work --python_out=work work/update_metadata.proto
           PYTHONPATH="$PWD/ci:$PWD/work" /usr/bin/python3 -u ci/stock_init.py
       - name: Save incremental compiler cache

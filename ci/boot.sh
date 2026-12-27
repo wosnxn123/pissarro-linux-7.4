@@ -15,13 +15,6 @@ aarch64-linux-gnu-ld -Ttext=0 -o work/lk.elf work/lk.o
 aarch64-linux-gnu-objcopy -O binary -j .text work/lk.elf work/lk
 cmp -n "$(stat -c %s "$image")" "$image" work/lk 0 $((0x180000))
 gzip -n -c work/lk > dist/Image-lk.gz
-# Preserve space for the reference ramdisk, v2 header, padding and AVB footer.
-page_align() { echo $(( ($1 + 2047) / 2048 * 2048 )); }
-for table in dist/*.dtb.table; do
-    used=$((2048 + $(page_align "$(stat -c %s dist/Image-lk.gz)") + $(page_align 19688691) + $(page_align "$(stat -c %s "$table")")))
-    (( used + 65536 <= 134217728 ))
-    echo "$table: v2 payload with reference ramdisk fits boot partition ($used bytes)"
-done
 
 # QEMU interprets text_offset, adding 2 MiB when necessary to leave room
 # for its firmware. Emulate the other LK entry by loading the *same* code
@@ -73,7 +66,7 @@ for kernel in dist/Image-lk.gz work/aligned; do
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \
         -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=data \
-        -append 'console=ttyAMA0 panic=1 oops=panic trace_event=rust_binder:binder_context_manager tp_printk' | tee "$log"
+        -append 'console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007' | tee "$log"
     for context in binder hwbinder vndbinder; do
         grep -F "binder_context_manager: context=$context registered=1" "$log"
         grep -F "binder_context_manager: context=$context registered=0" "$log"

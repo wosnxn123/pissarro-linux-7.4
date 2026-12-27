@@ -51,6 +51,11 @@ check_board() {
         [[ $actual == "$4" ]] || { echo "$board: $2 $3: '$actual', expected '$4'" >&2; exit 1; }
     }
     expect s /sleep@10006000 compatible mediatek,sleep
+    expect s /dramc@10230000 compatible 'mediatek,mt6877-dramc mediatek,common-dramc'
+    expect s /emicen@10219000 compatible 'mediatek,mt6877-emicen mediatek,common-emicen'
+    expect s /scp@10500000 compatible mediatek,scp
+    expect s /adsp_common@10800000 compatible mediatek,adsp_common
+    expect s /adsp_core0@10820000 compatible mediatek,adsp_core_0
     expect s / compatible 'xiaomi,pissarro mediatek,mt6877 mediatek,MT6877'
     infra=$(fdtget -t i "$tree" /syscon@10001000 phandle)
     expect i /syscon@10001000 '#reset-cells' 1
@@ -80,8 +85,17 @@ check_board() {
     expect i "$cpu_zone/trips/passive" temperature 57000
     for id in 000 001 002 003 004 005 100 101; do
         cpu=/cpus/cpu@$id
-        cluster=l
-        if [[ $id == 1* ]]; then cluster=b; fi
+        if [[ $id == 1* ]]; then
+            cluster=b
+            expect s "$cpu" compatible arm,cortex-a78
+            expect i "$cpu" capacity-dmips-mhz 927
+        else
+            cluster=l
+            expect s "$cpu" compatible arm,cortex-a55
+            expect i "$cpu" capacity-dmips-mhz 269
+        fi
+        expect s "$cpu" enable-method psci
+        expect i "/cpus/cpu-map/cluster${id:0:1}/core${id:2}" cpu "$(fdtget -t i "$tree" "$cpu" phandle)"
         idle=/cpus/idle-states/cpuoff_$cluster
         expect s "$idle" compatible arm,idle-state
         expect x "$idle" arm,psci-suspend-param 10001
@@ -137,7 +151,29 @@ THERMISTORS
     expect i /i2c9@11d03000 clock-frequency 400000
     expect i /i2c0@11e00000 clock-frequency 400000
     expect i /i2c0@11e00000/gt9896@5d goodix,panel-max-y 19200
-    expect s /pwrap@10026000/mt6359-pmic compatible 'mediatek,mt6359 mediatek,mt6359-pmic'
+    local wrap=/pwrap@10026000 top pio
+    top=$(fdtget -t i "$tree" /syscon@10000000 phandle)
+    pio=$(fdtget -t i "$tree" /pinctrl phandle)
+    expect s "$wrap" compatible mediatek,mt6877-pwrap
+    expect x "$wrap" reg '0 10026000 0 1000 0 10028000 0 1000'
+    expect s "$wrap" reg-names 'pwrap spi_mst'
+    expect i "$wrap" interrupts '0 264 4'
+    expect i "$wrap" clocks "$infra 1 $infra 0 $top 150 $top 75"
+    expect s "$wrap/mt6359-pmic" compatible 'mediatek,mt6359 mediatek,mt6359-pmic'
+    expect i "$wrap/mt6359-pmic" interrupt-parent "$pio"
+    expect i "$wrap/mt6359-pmic" interrupts '122 4'
+    expect i /interrupt-controller '#interrupt-cells' 3
+    expect x /interrupt-controller reg '0 c000000 0 40000 0 c040000 0 200000'
+    expect i /timer clock-frequency 13000000
+    expect s /psci method smc
+    expect x /reserved-memory/soter-shared-mem size '0 c00000'
+    expect x /reserved-memory/reserve-memory-mcupm_share size '0 610000'
+    expect x /reserved-memory/reserve-memory-sspm_share size '0 510000'
+    expect x /reserved-memory/reserve-memory-scp_share size '0 320000'
+    expect x /reserved-memory/reserve-memory-scp_share alignment '0 1000000'
+    expect x /reserved-memory/reserve-memory-scp_share alloc-ranges '0 50000000 0 40000000'
+    expect x /reserved-memory/reserve-memory-scp_share no-map ''
+    expect x /reserved-memory/reserve-memory-adsp_share size '0 1000000'
     if [[ $board == pissarro ]]; then
         expect s /dsi@14013000 compatible mediatek,dsi0
     else
