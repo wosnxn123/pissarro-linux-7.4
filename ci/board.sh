@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]] || exit 1
-vendor=work/rely
+vendor=work/sources/rely
 dts=$vendor/arch/arm64/boot/dts
 mkdir -p work/include/generated
 # Vendor DT conditionals must use the stock defconfig, not the v7.4 .config.
