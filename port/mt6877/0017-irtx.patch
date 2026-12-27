@@ -1,0 +1,27 @@
+--- a/drivers/pwm/Kconfig
++++ b/drivers/pwm/Kconfig
+@@ -496,6 +496,14 @@
+ 	  To compile this driver as a module, choose M here: the module
+ 	  will be called pwm-mediatek.
+ 
++config MT6877_IRTX
++	bool "Pissarro consumer IR memory-mode PWM transmitter"
++	depends on ARCH_MEDIATEK && OF && HAS_DMA && PINCTRL && MFD_SYSCON
++	help
++	  Send the Android consumerir HAL's packed waveform on MT6877 PWM1.
++	  The dedicated PWM controller drives GPIO107 only during transmission.
++	  It is separate from the display PWM and the generic PWM subsystem.
++
+ config PWM_MESON
+ 	tristate "Amlogic Meson PWM driver"
+ 	depends on ARCH_MESON || COMPILE_TEST
+--- a/drivers/pwm/Makefile
++++ b/drivers/pwm/Makefile
+@@ -43,6 +43,7 @@
+ obj-$(CONFIG_PWM_MAX7360)	+= pwm-max7360.o
+ obj-$(CONFIG_PWM_MC33XS2410)	+= pwm-mc33xs2410.o
+ obj-$(CONFIG_PWM_MEDIATEK)	+= pwm-mediatek.o
++obj-$(CONFIG_MT6877_IRTX)	+= mt6877-irtx.o
+ obj-$(CONFIG_PWM_MESON)		+= pwm-meson.o
+ obj-$(CONFIG_PWM_MICROCHIP_CORE)	+= pwm-microchip-core.o
+ obj-$(CONFIG_PWM_MTK_DISP)	+= pwm-mtk-disp.o

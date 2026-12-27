@@ -506,6 +506,8 @@ int main(void)
 	check_goodix();
 	check_pn553();
 	check_haptic();
+	check_program("/irtx64");
+	check_program("/irtx32");
 	check_program("/mali64");
 	check_program("/mali32");
 	check_mtkaif();

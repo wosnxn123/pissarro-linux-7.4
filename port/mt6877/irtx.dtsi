@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * The vendor DTBO adds /irtx_pwm and two pin states. Its PWM state also
+ * sets the GPIO latch high. Keep the latch low so no transition to GPIO
+ * can turn the emitter on. The carrier itself comes from PWM1, not GPIO.
+ */
+&pio {
+	ir_idle: ir-idle {
+		pins-output {
+			pinmux = <PINMUX_GPIO107__FUNC_GPIO107>;
+			bias-disable;
+			output-low;
+		};
+	};
+	ir_tx: ir-tx {
+		pins-output {
+			pinmux = <PINMUX_GPIO107__FUNC_PWM_0>;
+		};
+	};
+};
+
+&{/pwm@10048000} {
+	compatible = "xiaomi,pissarro-irtx-pwm";
+	mediatek,infracfg = <&infracfg_ao_clk>;
+	pinctrl-names = "default", "transmit";
+	pinctrl-0 = <&ir_idle>;
+	pinctrl-1 = <&ir_tx>;
+};

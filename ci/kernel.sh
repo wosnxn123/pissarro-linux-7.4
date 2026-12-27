@@ -33,7 +33,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     ANDROID_USB_CONFIGFS_UEVENT USB_CONFIGFS_RNDIS USB_CONFIGFS_ACM USB_CONFIGFS_F_MIDI \
     DRM_MEDIATEK DRM_MEDIATEK_PISSARRO_HWC DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM \
     MALI_BIFROST MALI_REAL_HW COMMON_CLK_MT6877_MFGCFG MTK_SCPSYS_PM_DOMAINS SYNC_FILE \
-    NFC_PN553_DEVICES INPUT_AW8697_HAPTIC_K16 \
+    NFC_PN553_DEVICES INPUT_AW8697_HAPTIC_K16 MT6877_IRTX \
     PM COMMON_CLK_MT6877_AUDSYS SND_SOC_MT6877 SND_SOC_MT6359 SND_SOC_MT6359_ACCDET \
     MEDIATEK_MT6359_AUXADC SND_DYNAMIC_MINORS SND_JACK_INPUT_DEV SND_PCM SND_TIMER SND_PCM_TIMER \
     ZONE_DMA RPMB MICROTRUST_TEE_SUPPORT MICROTRUST_TZ_DRIVER MICROTRUST_VFS_DRIVER \
@@ -81,7 +81,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/soc/mediatek/mt6877-bootinfo.o \
     drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_lvts.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
-    drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o \
+    drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
     drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \
     drivers/misc/mediatek/teei/400/ drivers/misc/rpmb-core.o drivers/ufs/core/ufs-rpmb.o \
     drivers/gpu/drm/mediatek/ drivers/gpu/drm/vkms/ drivers/gpu/drm/panel/ drivers/gpu/arm/bifrost/

@@ -53,6 +53,22 @@ check_board() {
     expect s / compatible 'xiaomi,pissarro mediatek,mt6877 mediatek,MT6877'
     infra=$(fdtget -t i "$tree" /syscon@10001000 phandle)
     expect i /syscon@10001000 '#reset-cells' 1
+    local pwm=/pwm@10048000
+    expect s "$pwm" compatible xiaomi,pissarro-irtx-pwm
+    expect x "$pwm" reg '0 10048000 0 1000'
+    expect i "$pwm" mediatek,infracfg "$infra"
+    expect i "$pwm" interrupts '0 254 4'
+    expect i "$pwm" clocks "$infra 10 $infra 11 $infra 12 $infra 13 $infra 9 $infra 14"
+    expect s "$pwm" clock-names 'PWM1-main PWM2-main PWM3-main PWM4-main PWM-HCLK-main PWM-main'
+    expect s "$pwm" pinctrl-names 'default transmit'
+    expect i "$pwm" pinctrl-0 "$(fdtget -t i "$tree" /pinctrl/ir-idle phandle)"
+    expect i "$pwm" pinctrl-1 "$(fdtget -t i "$tree" /pinctrl/ir-tx phandle)"
+    expect x /pinctrl/ir-idle/pins-output output-low ''
+    expect i /irtx_pwm pwm_ch 0
+    expect i /irtx_pwm pwm_data_invert 0
+    expect s /irtx_pwm status okay
+    expect x /pinctrl/ir-idle/pins-output pinmux "$(fdtget -t x "$tree" /pinctrl/irtx_gpio_led_def@gpio107/pins_cmd_dat pinmux)"
+    expect x /pinctrl/ir-tx/pins-output pinmux "$(fdtget -t x "$tree" /pinctrl/irtx_gpio_led_set@gpio107/pins_cmd_dat pinmux)"
     expect s /aliases bootdevice /ufshci@11270000
     expect s /ufshci@11270000 compatible mediatek,mt6877-ufshci
     expect x /ufshci@11270000 reg '0 11270000 0 2300'
