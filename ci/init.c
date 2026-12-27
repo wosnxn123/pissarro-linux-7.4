@@ -24,6 +24,7 @@
 #include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
+#include "../port/mt6877/linux/drivers/rtc/pissarro-rtc.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
 
 static void fail(const char *message)
@@ -151,6 +152,48 @@ static void check_mapper(void)
 	if (seen != (1U << (sizeof(required) / sizeof(*required))) - 1)
 		fail("missing Android device-mapper target");
 	close(fd);
+}
+
+static void check_pmic_calendar(void)
+{
+	static const struct {
+		unsigned short raw[7];
+		int year, month, day, hour, minute, second;
+	} cases[] = {
+		{ {0, 0, 0, 1, 0, 1, 2}, 1970, 1, 1, 0, 0, 0 },
+		{ {59, 59, 23, 29, 0, 2, 56}, 2024, 2, 29, 23, 59, 59 },
+		{ {59, 59, 23, 31, 0, 12, 57}, 2025, 12, 31, 23, 59, 59 },
+		{ {0, 0, 0, 1, 0, 1, 58}, 2026, 1, 1, 0, 0, 0 },
+		{ {59, 59, 23, 31, 0, 12, 127}, 2095, 12, 31, 23, 59, 59 },
+	};
+	const unsigned short spare[] = {0, 0, 0xa500, 0x5a00, 0xcd07, 0x6200, 0};
+	unsigned short words[7];
+	struct rtc_time tm = {0};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+		memcpy(words, spare, sizeof(words));
+		for (int j = 0; j < 7; ++j)
+			words[j] |= cases[i].raw[j];
+		pissarro_rtc_decode(&tm, words);
+		if (tm.tm_year + 1900 != cases[i].year || tm.tm_mon + 1 != cases[i].month ||
+		    tm.tm_mday != cases[i].day || tm.tm_hour != cases[i].hour ||
+		    tm.tm_min != cases[i].minute || tm.tm_sec != cases[i].second)
+			fail("MT6359P calendar decode");
+		memcpy(words, spare, sizeof(words));
+		if (pissarro_rtc_encode(words, &tm))
+			fail("MT6359P calendar encode");
+		for (int j = 0; j < 7; ++j)
+			if (words[j] != (spare[j] | cases[i].raw[j]))
+				fail("MT6359P alarm or spare byte");
+	}
+	memcpy(words, spare, sizeof(words));
+	tm.tm_year = 196;
+	if (pissarro_rtc_encode(words, &tm) != -ERANGE)
+		fail("MT6359P upper year wrap");
+	tm.tm_year = 69;
+	if (pissarro_rtc_encode(words, &tm) != -ERANGE || memcmp(words, spare, sizeof(words)))
+		fail("MT6359P pre-epoch write");
+	puts("MT6359P 1968-based calendar, leap day, rollover and alarm spare fields passed");
 }
 
 /* Exercise the Android RTC ABI with the virt machine's PL031, never a phone. */
@@ -406,6 +449,7 @@ int main(void)
 	check_bootinfo();
 	check_k16();
 	check_goodix();
+	check_pmic_calendar();
 	check_rtc();
 	check_zram();
 	check_lvts();

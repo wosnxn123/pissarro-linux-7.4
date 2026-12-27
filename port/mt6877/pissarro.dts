@@ -129,7 +129,8 @@
 	};
 };
 &mt6359_rtc {
-	compatible = "mediatek,mt6358-rtc";
+	/* The MFD matches mt6358-rtc. The calendar is specific to Xiaomi LK. */
+	compatible = "xiaomi,pissarro-rtc", "mediatek,mt6359-rtc", "mediatek,mt6358-rtc";
 	interrupt-parent = <&main_pmic>;
 };
 &keypad {

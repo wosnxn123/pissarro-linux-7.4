@@ -182,7 +182,8 @@ THERMISTORS
     expect i "$pmic/keys/power-key" linux,keycodes 116
     expect x "$pmic/keys/power-key" wakeup-source ''
     expect i "$pmic/keys/home-key" linux,keycodes 115
-    expect s "$pmic/mt6359_rtc" compatible mediatek,mt6358-rtc
+    expect s "$pmic/mt6359_rtc" compatible 'xiaomi,pissarro-rtc mediatek,mt6359-rtc mediatek,mt6358-rtc'
+    expect x "$pmic/mt6359_rtc" base 580
     expect i "$pmic/mt6359_rtc" interrupt-parent "$(fdtget -t i "$tree" "$pmic" phandle)"
     expect i "$pmic/mt6359_rtc" interrupts '64 0'
     keypad=$(fdtget -t s "$tree" /__symbols__ keypad)
