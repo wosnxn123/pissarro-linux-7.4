@@ -1,0 +1,98 @@
+From: Pissarro Linux port
+Subject: [PATCH] gpu: build the MT6877 JM driver in-tree with private DDK headers
+
+The phone loads its Android GPU HAL before an external module could be
+supplied. Use the real HW backend exclusively; do not build in the driver
+test API. Keep the additional downstream headers private to this driver.
+
+--- a/drivers/gpu/Kconfig
++++ b/drivers/gpu/Kconfig
+@@ -5,7 +5,9 @@
+        help
+          A page based buddy allocator for GPU memory.
+ 
+-config GPU_BUDDY_KUNIT_TEST
++source "drivers/gpu/arm/bifrost/Kconfig"
++
++config GPU_BUDDY_KUNIT_TEST
+        tristate "KUnit tests for GPU buddy allocator" if !KUNIT_ALL_TESTS
+        depends on KUNIT
+        select GPU_BUDDY
+--- a/drivers/gpu/Makefile
++++ b/drivers/gpu/Makefile
+@@ -4,7 +4,8 @@
+ # to ensure this currently.
+ # Similarly, buddy must come first since it is used by other drivers.
+ obj-$(CONFIG_GPU_BUDDY)	+= buddy.o
+-obj-y			+= host1x/ drm/ vga/ tests/
++obj-y			+= host1x/ drm/ vga/ tests/
++obj-$(CONFIG_MALI_BIFROST) += arm/bifrost/
+ obj-$(CONFIG_IMX_IPUV3_CORE)	+= ipu-v3/
+ obj-$(CONFIG_TRACE_GPU_MEM)		+= trace/
+ 
+--- a/drivers/gpu/arm/bifrost/Kconfig
++++ b/drivers/gpu/arm/bifrost/Kconfig
+@@ -19,8 +19,8 @@
+ #
+ 
+ menuconfig MALI_BIFROST
+-	tristate "Mali Bifrost series support"
+-	select GPU_TRACEPOINTS if ANDROID
++	bool "Mali-G68 on MT6877 (Android job manager)"
++	depends on OF && ARM64 && ARCH_MEDIATEK && PM && REGULATOR && !DRM_PANFROST
+ 	select DMA_SHARED_BUFFER
+ 	select FW_LOADER
+ 	default n
+@@ -34,12 +34,8 @@
+ 
+ config MALI_PLATFORM_NAME
+ 	depends on MALI_BIFROST
+-	string "Platform name"
+-	default "devicetree"
+-	help
+-	  Enter the name of the desired platform configuration directory to
+-	  include in the build. 'platform/$(MALI_PLATFORM_NAME)/Kbuild' must
+-	  exist.
++	string
++	default "mt6877"
+ 
+ choice
+ 	prompt "Mali HW backend"
+--- a/drivers/gpu/arm/bifrost/Kbuild
++++ b/drivers/gpu/arm/bifrost/Kbuild
+@@ -112,11 +112,7 @@
+ endif
+ 
+ 
+-ifneq ($(CONFIG_MALI_KUTF), n)
+-    MALI_KERNEL_TEST_API ?= 1
+-else
+-    MALI_KERNEL_TEST_API ?= 0
+-endif
++MALI_KERNEL_TEST_API := 0
+ 
+ # Experimental features (corresponding -D definition should be appended to
+ # ccflags-y below, e.g. for MALI_EXPERIMENTAL_FEATURE,
+@@ -149,21 +145,7 @@
+     ccflags-y += -DCONFIG_MALI_PLATFORM_NAME='"$(MALI_PLATFORM_DIR)"'
+ endif
+ 
+-ifeq ($(KBUILD_EXTMOD),)
+-# in-tree
+-    ccflags-y +=-DMALI_KBASE_PLATFORM_PATH=../../$(src)/platform/$(CONFIG_MALI_PLATFORM_NAME)
+-else
+-# out-of-tree
+-    ccflags-y +=-DMALI_KBASE_PLATFORM_PATH=$(src)/platform/$(CONFIG_MALI_PLATFORM_NAME)
+-endif
+-
+-ccflags-y += \
+-    -I$(srctree)/include/linux \
+-    -I$(srctree)/drivers/staging/android \
+-    -I$(src) \
+-    -I$(src)/platform/$(MALI_PLATFORM_DIR) \
+-    -I$(src)/../../../base \
+-    -I$(src)/../../../../include
++ccflags-y += -I$(src) -I$(src)/include -I$(src)/platform/$(MALI_PLATFORM_DIR)
+ 
+ subdir-ccflags-y += $(ccflags-y)
+ 

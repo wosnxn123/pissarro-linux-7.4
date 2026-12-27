@@ -5,5 +5,3 @@ ruby 0010
 ruby 0012
 pissarro 0001
 pissarro 0011 drivers/iommu/mtk_iommu.c
-# The GPU ID / revision table is already in v7.4.
-ruby 0033 drivers/gpu/drm/panfrost/panfrost_drv.c

@@ -9,7 +9,7 @@ make_kernel() {
 }
 make_kernel rustavailable
 cat port/android.config port/mt6877/mt6877.config port/touch/touch.config port/display/display.config \
-    port/usb/usb.config > work/requested.config
+    port/usb/usb.config port/gpu/gpu.config port/nfc/nfc.config port/haptic/haptic.config > work/requested.config
 # Load the virtual USB link only from the CI initramfs, never into the device image.
 echo 'CONFIG_USB_DUMMY_HCD=m' >> work/requested.config
 make_kernel KCONFIG_ALLCONFIG="$PWD/work/requested.config" alldefconfig
@@ -30,7 +30,9 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD \
     EXTCON PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_F_MTP LEDS_CLASS \
     ANDROID_USB_CONFIGFS_UEVENT USB_CONFIGFS_RNDIS USB_CONFIGFS_ACM USB_CONFIGFS_F_MIDI \
-    DRM_MEDIATEK DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM DRM_PANFROST \
+    DRM_MEDIATEK DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM \
+    MALI_BIFROST MALI_REAL_HW COMMON_CLK_MT6877_MFGCFG MTK_SCPSYS_PM_DOMAINS SYNC_FILE \
+    NFC_PN553_DEVICES INPUT_AW8697_HAPTIC_K16 \
     MTK_IOMMU RUST ANDROID_BINDER_IPC_RUST BOOT_CONFIG SECURITY_SELINUX TRACEPOINTS EVENT_TRACING \
     CGROUP_FREEZER ANDROID_FREEZER_MOUNTPOINT \
     SECCOMP BPF_SYSCALL CGROUPS CPUSETS_V1 MEMCG_V1 UCLAMP_TASK_GROUP ANDROID_SCHEDTUNE FS_ENCRYPTION \
@@ -51,6 +53,8 @@ done
 [[ $missing == 0 ]]
 grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
 grep -qx '# CONFIG_DEVTMPFS is not set' "$out/.config"
+grep -qx 'CONFIG_MALI_PLATFORM_NAME="mt6877"' "$out/.config"
+if grep -qE '^CONFIG_(DRM_PANFROST|MALI_CSF_SUPPORT|MALI_BIFROST_NO_MALI)=' "$out/.config"; then exit 1; fi
 # Compile newly ported drivers before the rest of the tree to surface API drift early.
 echo '::group::Build ported drivers'
 make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
@@ -68,7 +72,8 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/soc/mediatek/mt6877-bootinfo.o \
     drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_lvts.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
-    drivers/gpu/drm/mediatek/ drivers/gpu/drm/panel/ drivers/gpu/drm/panfrost/
+    drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o \
+    drivers/gpu/drm/mediatek/ drivers/gpu/drm/panel/ drivers/gpu/arm/bifrost/
 echo '::endgroup::'
 echo 'Building the complete ARM64 Image.gz'
 make_kernel Image.gz modules

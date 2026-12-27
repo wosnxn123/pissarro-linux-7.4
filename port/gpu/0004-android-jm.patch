@@ -1,0 +1,79 @@
+From: Pissarro Linux port
+Subject: [PATCH] gpu: decode MTK_GPU_BM_2 atoms for the r32p1 job manager
+
+Keep the userspace stride for traversal and copy only fields shared by
+both job managers. In particular, frame_nr is MediaTek frame accounting,
+not part of seq_nr, and renderpass JC can be a CPU pointer.
+
+--- a/drivers/gpu/arm/bifrost/mali_kbase_jd.c
++++ b/drivers/gpu/arm/bifrost/mali_kbase_jd.c
+@@ -39,7 +39,8 @@
+ #include <mali_kbase_hwaccess_jm.h>
+ #include <tl/mali_kbase_tracepoints.h>
+ #include <mali_linux_trace.h>
+-#include <mali_kbase_caps.h>
++#include <mali_kbase_caps.h>
++#include "platform/mt6877/pissarro_jm.h"
+ 
+ /* Return whether katom will run on the GPU or not. Currently only soft jobs and
+  * dependency-only atoms do not run on the GPU
+@@ -1015,8 +1016,7 @@
+ 	struct kbase_device *kbdev;
+ 	u32 latest_flush;
+ 
+-	bool jd_atom_is_v2 = (stride == sizeof(struct base_jd_atom_v2) ||
+-			      stride == BASE_JD_ATOM_V2_11_18_SIZE);
++	struct pissarro_atom_layout layout;
+ 
+ 	CSTD_UNUSED(uk6_atom);
+ 
+@@ -1032,12 +1032,9 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	if (stride != sizeof(struct base_jd_atom_v2) && stride != sizeof(struct base_jd_atom) &&
+-	    stride != BASE_JD_ATOM_V2_11_18_SIZE) {
+-		dev_err(kbdev->dev,
+-			"Stride %u passed to job_submit isn't supported by the kernel\n", stride);
+-		return -EINVAL;
+-	}
++	err = pissarro_atom_layout(kctx->api_version, stride, &layout);
++	if (err)
++		return err;
+ 
+ 	if (nr_atoms > BASE_JD_ATOM_COUNT) {
+ 		dev_dbg(kbdev->dev, "Invalid attempt to submit %u atoms at once for kctx %d_%d",
+@@ -1054,26 +1051,13 @@
+ 		};
+ 		struct kbase_jd_atom *katom;
+ 
+-		if (unlikely(jd_atom_is_v2)) {
+-			if (copy_from_user(&user_atom.jc, user_addr, stride) != 0) {
+-				dev_dbg(kbdev->dev,
+-					"Invalid atom address %pK passed to job_submit\n",
+-					user_addr);
+-				err = -EFAULT;
+-				break;
+-			}
+-
+-			/* no seq_nr in v2 */
+-			user_atom.seq_nr = 0;
+-		} else {
+-			if (copy_from_user(&user_atom, user_addr, stride) != 0) {
+-				dev_dbg(kbdev->dev,
+-					"Invalid atom address %pK passed to job_submit\n",
+-					user_addr);
+-				err = -EFAULT;
+-				break;
+-			}
+-		}
++		if (copy_from_user((u8 *)&user_atom + layout.offset, user_addr, layout.bytes)) {
++			err = -EFAULT;
++			break;
++		}
++		err = pissarro_validate_atom(&user_atom, &layout);
++		if (err)
++			break;
+ 
+ 		user_addr = (void __user *)((uintptr_t)user_addr + stride);
+ 

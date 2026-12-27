@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	aliases {
+		i2c3 = &i2c3;
+	};
+};
+
+&pio {
+	nq_i2c3_pins: nq-i2c3-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO186__FUNC_SCL3>,
+				 <PINMUX_GPIO187__FUNC_SDA3>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	nq_pins: nq-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO11__FUNC_GPIO11>;
+			input-enable;
+			bias-pull-up;
+		};
+		pins-control {
+			pinmux = <PINMUX_GPIO8__FUNC_GPIO8>,
+				 <PINMUX_GPIO10__FUNC_GPIO10>;
+			bias-pull-up;
+		};
+		/* CLKREQ belongs to the hardware clock request path, not GPIO. */
+		pins-clkreq {
+			pinmux = <PINMUX_GPIO115__FUNC_SRCLKENAI0>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	nq_sleep_pins: nq-sleep-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO11__FUNC_GPIO11>;
+			input-enable;
+			bias-pull-up;
+		};
+		pins-control {
+			pinmux = <PINMUX_GPIO8__FUNC_GPIO8>,
+				 <PINMUX_GPIO10__FUNC_GPIO10>;
+			bias-disable;
+		};
+		pins-clkreq {
+			pinmux = <PINMUX_GPIO115__FUNC_SRCLKENAI0>;
+			input-enable;
+			bias-pull-down;
+		};
+	};
+};
+
+&i2c3 {
+	compatible = "mediatek,mt6877-i2c";
+	clock-div = <1>;
+	/* The LK overlay requests 3.4 MHz; the MT6877 host caps it at Fm+. */
+	clock-frequency = <1000000>;
+	mediatek,use-open-drain;
+	pinctrl-names = "default";
+	pinctrl-0 = <&nq_i2c3_pins>;
+	status = "okay";
+
+	/* Only this bus is enumerated, not the two legacy nodes at 0x28. */
+	i2c-bus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		nxp@28 {
+			compatible = "qcom,nq-nci";
+			reg = <0x28>;
+			interrupts-extended = <&pio 11 IRQ_TYPE_LEVEL_HIGH>;
+			irq-gpios = <&pio 11 GPIO_ACTIVE_HIGH>;
+			ven-gpios = <&pio 8 GPIO_ACTIVE_HIGH>;
+			firm-gpios = <&pio 10 GPIO_ACTIVE_HIGH>;
+			xiaomi,pmic = <&main_pmic>;
+			pinctrl-names = "default", "sleep";
+			pinctrl-0 = <&nq_pins>;
+			pinctrl-1 = <&nq_sleep_pins>;
+			wakeup-source;
+		};
+	};
+};

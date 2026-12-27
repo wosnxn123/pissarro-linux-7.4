@@ -1,0 +1,33 @@
+Subject: [PATCH] Input: support the Xiaomi K16 Awinic haptic controllers
+
+diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
+--- a/drivers/input/misc/Kconfig
++++ b/drivers/input/misc/Kconfig
+@@ -126,6 +126,16 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called atmel_captouch.
+ 
++config INPUT_AW8697_HAPTIC_K16
++	tristate "Xiaomi K16 AW8697 / AW86927 haptics"
++	depends on I2C && GPIOLIB && OF
++	select REGMAP_I2C
++	select FW_LOADER
++	help
++	  Support the Awinic LRA on Xiaomi pissarro with Xiaomi force
++	  feedback effects. Both revisions use the original vendor
++	  aw8697_haptic.bin and per-effect RTP firmware files.
++
+ config INPUT_AW86927
+ 	tristate "Awinic AW86927 Haptic Driver Support"
+ 	depends on I2C && INPUT
+diff --git a/drivers/input/misc/Makefile b/drivers/input/misc/Makefile
+--- a/drivers/input/misc/Makefile
++++ b/drivers/input/misc/Makefile
+@@ -23,6 +23,7 @@
+ obj-$(CONFIG_INPUT_ATI_REMOTE2)		+= ati_remote2.o
+ obj-$(CONFIG_INPUT_ATLAS_BTNS)		+= atlas_btns.o
+ obj-$(CONFIG_INPUT_ATMEL_CAPTOUCH)	+= atmel_captouch.o
++obj-$(CONFIG_INPUT_AW8697_HAPTIC_K16)	+= aw8697_k16.o
+ obj-$(CONFIG_INPUT_AW86927)		+= aw86927.o
+ obj-$(CONFIG_INPUT_BBNSM_PWRKEY)	+= nxp-bbnsm-pwrkey.o
+ obj-$(CONFIG_INPUT_BMA150)		+= bma150.o

@@ -26,11 +26,17 @@ printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=
 for program in init storage schedtune network uidstats blkio ram; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
+rely_gpu=work/sources/rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-r32p1/drivers/gpu/arm/midgard
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -Iport/android/linux/include/uapi \
         ci/memory.c -o "work/memory-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -Iport/usb/linux/include/uapi \
         ci/mtp.c -o "work/mtp-$arch"
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -DMALI_USE_CSF=0 -DMTK_GPU_BM_2 \
+        -isystem "$rely_gpu/include/uapi/gpu/arm/midgard" -c ci/mali_rely.c -o "work/rely-$arch.o"
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -DMALI_USE_CSF=0 -static \
+        -isystem work/sources/bifrost/include/uapi/gpu/arm/bifrost \
+        ci/mali.c "work/rely-$arch.o" -o "work/mali-$arch"
 done
 cat > work/ramfs.list <<EOF
 dir /dev 755 0 0
@@ -51,6 +57,8 @@ file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
 file /mtp32 work/mtp-arm-linux-gnueabihf 755 0 0
+file /mali64 work/mali-aarch64-linux-gnu 755 0 0
+file /mali32 work/mali-arm-linux-gnueabihf 755 0 0
 file /init work/init 755 0 0
 file /memory64 work/memory-aarch64-linux-gnu 755 0 0
 file /memory32 work/memory-arm-linux-gnueabihf 755 0 0

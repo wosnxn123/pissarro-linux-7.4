@@ -32,6 +32,7 @@
 	compatible = "mediatek,mt6877-scpsys", "syscon", "simple-mfd";
 	gpu_power: power-controller {
 		compatible = "mediatek,mt6877-power-controller";
+		access-controllers = <&infracfg_ao_clk>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 		#power-domain-cells = <1>;
@@ -62,6 +63,8 @@
 	clocks = <&mfgcfg_clk 0>;
 	clock-names = "core";
 	mali-supply = <&vgpu>;
+	mem-supply = <&gpu_sram>;
+	mediatek,mfgcfg = <&mfgcfg_clk>;
 	power-domains = <&gpu_power 2>, <&gpu_power 3>, <&gpu_power 4>, <&gpu_power 5>;
 	power-domain-names = "core0", "core1", "core2", "core3";
 };

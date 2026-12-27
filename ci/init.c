@@ -34,6 +34,9 @@ static void fail(const char *message)
 	_exit(1);
 }
 
+#include "../port/nfc/check_pn553.h"
+#include "../port/haptic/check_haptic.h"
+
 static void check_source(void)
 {
 	static const enum pissarro_source attached[] = {
@@ -449,6 +452,10 @@ int main(void)
 	check_bootinfo();
 	check_k16();
 	check_goodix();
+	check_pn553();
+	check_haptic();
+	check_program("/mali64");
+	check_program("/mali32");
 	check_pmic_calendar();
 	check_rtc();
 	check_zram();

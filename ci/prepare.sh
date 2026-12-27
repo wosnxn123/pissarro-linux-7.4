@@ -17,9 +17,15 @@ apply_patch() {
     git -C work/linux apply --exclude='arch/arm64/boot/dts/*' "$@" "$file"
 }
 
+# Keep the DDK's private compatibility headers out of the global include path.
+kbase=drivers/gpu/arm/bifrost
+mkdir -p "work/linux/$kbase"
+cp -a "work/sources/bifrost/$kbase/." "work/linux/$kbase/"
+cp -a work/sources/bifrost/include "work/linux/$kbase/"
+
 # Never use a board DTS or the complete series from another handset.
 shopt -s nullglob
-for component in mt6877 android touch display usb; do
+for component in mt6877 android touch display gpu usb nfc haptic; do
     dir="$PWD/port/$component"
     if [[ -e $dir/series ]]; then
         while read -r source number filter; do

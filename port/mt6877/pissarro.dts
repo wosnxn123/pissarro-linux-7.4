@@ -114,7 +114,7 @@
 		ldo_vsram_proc1 { regulator-always-on; };
 		ldo_vsram_proc2 { regulator-always-on; };
 		ldo_vsram_others { regulator-always-on; };
-		ldo_vsram_md { regulator-always-on; };
+		gpu_sram: ldo_vsram_md { regulator-always-on; };
 		vio18: ldo_vio18 { regulator-always-on; };
 		vemc: ldo_vemc_1 { regulator-always-on; };
 		ldo_vufs { regulator-always-on; };
@@ -207,4 +207,6 @@
 #include "thermal.dtsi"
 #include "graphics.dtsi"
 #include "../touch/touch.dtsi"
+#include "../nfc/nfc.dtsi"
+#include "../haptic/haptic.dtsi"
 #include "../display/display.dtsi"

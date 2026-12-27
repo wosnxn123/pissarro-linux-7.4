@@ -1,0 +1,35 @@
+Subject: [PATCH] nfc: build the Pissarro NXP Android I2C transport
+
+The Android HAL, not the Linux NFC stack, owns this NCI endpoint. Keep
+its Kconfig switch outside the menu requiring the in-kernel NFC stack.
+
+diff --git a/drivers/nfc/Kconfig b/drivers/nfc/Kconfig
+--- a/drivers/nfc/Kconfig
++++ b/drivers/nfc/Kconfig
+@@ -3,6 +3,15 @@
+ # Near Field Communication (NFC) devices
+ #
+ 
++config NFC_PN553_DEVICES
++	bool "Xiaomi Pissarro NXP PN553 Android transport"
++	depends on ARCH_MEDIATEK && I2C=y && GPIOLIB && OF && MFD_MT6397=y
++	help
++	  Expose the Pissarro NXP controller to the Android NFC HAL as
++	  /dev/nq-nci, including its VEN and firmware-select sequences.
++	  This driver does not provide the SPI secure element interface
++	  or load controller firmware.
++
+ menu "Near Field Communication (NFC) devices"
+ 	depends on NFC
+ 
+diff --git a/drivers/nfc/Makefile b/drivers/nfc/Makefile
+--- a/drivers/nfc/Makefile
++++ b/drivers/nfc/Makefile
+@@ -5,6 +5,7 @@
+ 
+ obj-$(CONFIG_NFC_FDP)		+= fdp/
+ obj-$(CONFIG_NFC_PN544)		+= pn544/
++obj-$(CONFIG_NFC_PN553_DEVICES)	+= pn553.o
+ obj-$(CONFIG_NFC_MICROREAD)	+= microread/
+ obj-$(CONFIG_NFC_PN533)		+= pn533/
+ obj-$(CONFIG_NFC_MEI_PHY)	+= mei_phy.o

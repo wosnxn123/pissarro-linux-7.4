@@ -176,6 +176,8 @@ THERMISTORS
     expect i "$wrap/mt6359-pmic" interrupt-parent "$pio"
     expect i "$wrap/mt6359-pmic" interrupts '122 4'
     local pmic="$wrap/mt6359-pmic" keypad
+    source port/nfc/check_board.sh
+    source port/haptic/check_board.sh
     expect s "$pmic/keys" compatible 'mediatek,mt6359p-keys mediatek,mt6359-keys'
     expect i "$pmic/keys" mediatek,long-press-mode 1
     expect i "$pmic/keys" power-off-time-sec 8
@@ -241,6 +243,25 @@ panel1@0 0c-0a k16_38_0c_0a_dsc_vdo,lcm
 panel2@1 0e-0b k16_38_0e_0b_dsc_vdo,lcm
 PANELS
         expect s /m4u@14016000 compatible mediatek,mt6877-iommu-mm
+        local gpu=/mali@13000000 pd=/power-controller@10006000/power-controller mfgcfg gpu_rail pd_id
+        pd_id=$(fdtget -t i "$tree" "$pd" phandle)
+        mfgcfg=$(fdtget -t i "$tree" /syscon@13fbf000 phandle)
+        gpu_rail=$(fdtget -t i "$tree" "$pmic/regulators/buck_vproc2" phandle)
+        expect i "$pd" access-controllers "$infra"
+        expect i "$pd/power-domain@0" domain-supply "$gpu_rail"
+        for id in 2 3 4 5; do
+            expect i "$pd/power-domain@0/power-domain@1/power-domain@$id" reg "$id"
+        done
+        expect s "$gpu" compatible 'mediatek,mt6877-mali arm,mali-valhall-jm'
+        expect x "$gpu" reg '0 13000000 0 4000'
+        expect i "$gpu" interrupts '0 455 4 0 454 4 0 453 4'
+        expect s "$gpu" interrupt-names 'job mmu gpu'
+        expect i "$gpu" clocks "$mfgcfg 0"
+        expect i "$gpu" mediatek,mfgcfg "$mfgcfg"
+        expect i "$gpu" mali-supply "$gpu_rail"
+        expect i "$gpu" mem-supply "$(fdtget -t i "$tree" "$pmic/regulators/ldo_vsram_md" phandle)"
+        expect i "$gpu" power-domains "$pd_id 2 $pd_id 3 $pd_id 4 $pd_id 5"
+        expect s "$gpu" power-domain-names 'core0 core1 core2 core3'
     fi
 }
 

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	aliases {
+		i2c7 = &i2c7;
+	};
+};
+
+&pio {
+	haptic_i2c7_pins: haptic-i2c7-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO134__FUNC_SCL7>,
+				 <PINMUX_GPIO135__FUNC_SDA7>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	haptic_pins: haptic-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO117__FUNC_GPIO117>;
+			drive-strength = <2>;
+			bias-pull-up;
+			input-enable;
+		};
+		pins-reset {
+			pinmux = <PINMUX_GPIO139__FUNC_GPIO139>;
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+};
+
+&i2c7 {
+	compatible = "mediatek,mt6877-i2c";
+	clock-div = <1>;
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&haptic_i2c7_pins>;
+	status = "okay";
+
+	/* LK's legacy aw8697_haptic@5a and charge pumps stay outside i2c-bus. */
+	i2c-bus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		haptic@5a {
+			compatible = "awinic,awinic_haptic";
+			reg = <0x5a>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&haptic_pins>;
+			reset-gpios = <&pio 139 GPIO_ACTIVE_LOW>;
+			interrupts-extended = <&pio 117 IRQ_TYPE_EDGE_FALLING>;
+		};
+	};
+};

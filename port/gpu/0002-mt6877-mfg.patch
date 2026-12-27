@@ -1,0 +1,116 @@
+From: Pissarro Linux port
+Subject: [PATCH] gpu: isolate MFG1 before SRAM power-down and wait for Q-channel idle
+
+Rely drivers/clk/mediatek/clk-mt6877-pg.c uses two INFRA protection
+steps. genpd releases them in reverse order and acknowledges SET only.
+Keep clocks and domains live if the bus is busy, including system sleep.
+Only bind the MT6877 platform, not the legacy GPU node in headless DTs.
+
+--- a/drivers/pmdomain/mediatek/mt6877-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mt6877-pm-domains.h
+@@ -36,7 +36,11 @@
+ 	[MT6877_POWER_DOMAIN_MFG1] = {
+ 		.name = "mfg1",
+ 		.sta_mask = BIT(1),
+-		.ctl_offs = 0x0e84,
++		.ctl_offs = 0x0e84,
++		.bp_cfg = {
++			BUS_PROT_WR_IGN(INFRA, GENMASK(6, 5), 0x714, 0x718, 0x724),
++			BUS_PROT_WR_IGN(INFRA, GENMASK(22, 21), 0x2a0, 0x2a4, 0x228),
++		},
+ 		.pwr_sta_offs = 0x0ef8,
+ 		.pwr_sta2nd_offs = 0x0efc,
+ 		.sram_pdn_bits = GENMASK(8, 8),
+@@ -80,7 +84,11 @@
+ 	},
+ };
+ 
+-static const struct scpsys_soc_data mt6877_scpsys_data = {
++static enum scpsys_bus_prot_block mt6877_protect[] = { BUS_PROT_BLOCK_INFRA };
++
++static const struct scpsys_soc_data mt6877_scpsys_data = {
++	.bus_prot_blocks = mt6877_protect,
++	.num_bus_prot_blocks = ARRAY_SIZE(mt6877_protect),
+ 	.domains_data = scpsys_domain_data_mt6877,
+ 	.num_domains = ARRAY_SIZE(scpsys_domain_data_mt6877),
+ };
+--- a/drivers/gpu/arm/bifrost/mali_kbase_core_linux.c
++++ b/drivers/gpu/arm/bifrost/mali_kbase_core_linux.c
+@@ -6138,10 +6138,15 @@
+ #endif
+ 
+ #ifdef KBASE_PM_RUNTIME
+-	if (kbdev->is_runtime_resumed) {
+-		if (kbdev->pm.backend.callback_power_runtime_off)
+-			kbdev->pm.backend.callback_power_runtime_off(kbdev);
+-	}
++	if (kbdev->is_runtime_resumed) {
++		int ret = mt6877_mfg_idle(kbdev);
++
++		if (ret) {
++			kbase_pm_resume(kbdev);
++			return ret;
++		}
++		kbdev->pm.backend.callback_power_runtime_off(kbdev);
++	}
+ #endif /* KBASE_PM_RUNTIME */
+ 
+ 	return 0;
+@@ -6164,10 +6169,12 @@
+ 		return -ENODEV;
+ 
+ #ifdef KBASE_PM_RUNTIME
+-	if (kbdev->is_runtime_resumed) {
+-		if (kbdev->pm.backend.callback_power_runtime_on)
+-			kbdev->pm.backend.callback_power_runtime_on(kbdev);
+-	}
++	if (kbdev->is_runtime_resumed) {
++		int ret = kbdev->pm.backend.callback_power_runtime_on(kbdev);
++
++		if (ret)
++			return ret;
++	}
+ #endif /* KBASE_PM_RUNTIME */
+ 
+ 	kbase_pm_resume(kbdev);
+@@ -6227,7 +6234,11 @@
+ 		kbase_devfreq_enqueue_work(kbdev, DEVFREQ_WORK_SUSPEND);
+ #endif
+ 
+-	if (kbdev->pm.backend.callback_power_runtime_off) {
++	ret = mt6877_mfg_idle(kbdev);
++	if (ret)
++		return ret;
++
++	if (kbdev->pm.backend.callback_power_runtime_off) {
+ 		kbdev->pm.backend.callback_power_runtime_off(kbdev);
+ 		kbdev->is_runtime_resumed = false;
+ 		dev_dbg(dev, "runtime suspend\n");
+@@ -6259,7 +6270,9 @@
+ 	// KBASE_KTRACE_ADD(kbdev, PM_RUNTIME_RESUME_CALLBACK, NULL, 0);
+ 	if (kbdev->pm.backend.callback_power_runtime_on) {
+ 		ret = kbdev->pm.backend.callback_power_runtime_on(kbdev);
+-		kbdev->is_runtime_resumed = true;
++		if (ret)
++			return ret;
++		kbdev->is_runtime_resumed = true;
+ 		dev_dbg(dev, "runtime resume\n");
+ 	}
+ 
+@@ -6320,12 +6333,10 @@
+ };
+ 
+ #if IS_ENABLED(CONFIG_OF)
+-static const struct of_device_id kbase_dt_ids[] = { { .compatible = "arm,malit6xx" },
+-						    { .compatible = "arm,mali-midgard" },
+-						    { .compatible = "arm,mali-bifrost" },
+-						    { .compatible = "arm,mali-valhall" },
+-						    { .compatible = "arm,mali-valhall-jm" },
+-						    { /* sentinel */ } };
++static const struct of_device_id kbase_dt_ids[] = {
++	{ .compatible = "mediatek,mt6877-mali" },
++	{ }
++};
+ MODULE_DEVICE_TABLE(of, kbase_dt_ids);
+ #endif
+ 
