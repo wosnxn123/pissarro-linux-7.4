@@ -27,6 +27,7 @@ jobs:
       KBUILD_BUILD_HOST: github-actions
       KBUILD_BUILD_VERSION: '1'
       LOCALVERSION: ''
+      PISSARRO_OTA: https://cdnorg.d.miui.com/OS1.0.24.0.TKTCNXM/miui_PISSARRO_OS1.0.24.0.TKTCNXM_77f85b2180_13.0.zip
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -76,6 +77,10 @@ jobs:
         run: bash ci/kernel.sh
       - name: Boot both LK layouts on QEMU virt and probe Android interfaces
         run: bash ci/boot.sh
+      - name: Run Xiaomi Android 13 init up to first-stage partition discovery (no UFS attached)
+        if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
+        timeout-minutes: 7
+        run: python3 -u ci/stock_init.py
       - name: Save incremental compiler cache
         if: ${{ !cancelled() && steps.kernel.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

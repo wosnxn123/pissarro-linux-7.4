@@ -32,8 +32,7 @@ compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0e-0b-base.dtb -DPISS
 # The Xiaomi full OTA is several GiB. Read just the 12020-byte dtbo operation;
 # no stock firmware is placed in dist, diagnostics or Actions caches.
 curl -fsSL --retry 3 --retry-max-time 120 --max-filesize 12020 --range 39202616-39214635 \
-    -o work/stock.dtbo.xz \
-    https://cdnorg.d.miui.com/OS1.0.24.0.TKTCNXM/miui_PISSARRO_OS1.0.24.0.TKTCNXM_77f85b2180_13.0.zip
+    -o work/stock.dtbo.xz "$PISSARRO_OTA"
 python3 ci/dt_table.py
 
 check_board() {

@@ -66,7 +66,6 @@ static void create_mapper(const char *backing)
 static void prepare_disks(void)
 {
 	static char buf[MIB];
-	static const char zero[MIB];
 	const char *paths[] = { "/dev/vda", "/dev/vdb", "/dev/vdc" };
 	const char *metadata = NULL, *scratch = NULL;
 	int source = -1;
@@ -96,8 +95,8 @@ static void prepare_disks(void)
 	CHECK(dst >= 0);
 	for (off_t pos = 0; pos < DATA_SIZE; pos += sizeof(buf)) {
 		CHECK(pread(source, buf, sizeof(buf), pos) == sizeof(buf));
-		if (memcmp(buf, zero, sizeof(buf)))
-			CHECK(pwrite(dst, buf, sizeof(buf), pos) == sizeof(buf));
+		/* Even a zero SIT block needs its sector-specific ciphertext. */
+		CHECK(pwrite(dst, buf, sizeof(buf), pos) == sizeof(buf));
 	}
 	CHECK(fsync(dst) == 0);
 	close(dst);

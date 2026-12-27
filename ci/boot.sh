@@ -64,7 +64,7 @@ for kernel in dist/Image-lk.gz work/aligned; do
     mke2fs -t ext4 -F -q -b 4096 work/metadata.raw
     truncate -s 0 work/userdata.raw
     truncate -s 256M work/userdata.raw
-    timeout 90 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 1536 -smp 2 \
+    timeout 150 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 1536 -smp 2 \
         -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio \
         -device virtio-rng-device \
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
