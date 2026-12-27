@@ -81,11 +81,11 @@ Subject: [PATCH] ASoC: bind the MT6359 ACCDET MFD child and sample CH5 buttons
  
  /* local function declaration */
  static void accdet_set_debounce(struct mt6359_accdet *priv, int state,
-@@ -356,11 +367,19 @@
+@@ -356,11 +367,20 @@
  }
  
  static void is_key_pressed(struct mt6359_accdet *priv, bool pressed)
--{
+ {
 -	priv->btn_type = priv->jack_type & ~MT6359_ACCDET_BTN_MASK;
 -
 -	if (pressed)
@@ -106,7 +106,7 @@ Subject: [PATCH] ASoC: bind the MT6359 ACCDET MFD child and sample CH5 buttons
  }
  
  static inline void check_jack_btn_type(struct mt6359_accdet *priv)
-@@ -906,7 +925,8 @@
+@@ -906,7 +926,8 @@
  	snd_jack_set_key(jack->jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
  	snd_jack_set_key(jack->jack, SND_JACK_BTN_3, KEY_VOICECOMMAND);
  
@@ -116,7 +116,7 @@ Subject: [PATCH] ASoC: bind the MT6359 ACCDET MFD child and sample CH5 buttons
  
  	mt6359_accdet_jack_report(priv);
  
-@@ -958,7 +978,13 @@
+@@ -958,7 +979,13 @@
  		dev_err(&pdev->dev, "Failed to parse dts\n");
  		return ret;
  	}
@@ -131,7 +131,7 @@ Subject: [PATCH] ASoC: bind the MT6359 ACCDET MFD child and sample CH5 buttons
  
  	priv->accdet_workqueue = create_singlethread_workqueue("accdet");
  	INIT_WORK(&priv->accdet_work, mt6359_accdet_work);
-@@ -980,7 +1006,11 @@
+@@ -980,7 +1007,11 @@
  	if (ret)
  		return ret;
  
@@ -144,7 +144,7 @@ Subject: [PATCH] ASoC: bind the MT6359 ACCDET MFD child and sample CH5 buttons
  	if (priv->accdet_irq >= 0) {
  		ret = devm_request_threaded_irq(&pdev->dev, priv->accdet_irq,
  						NULL, mt6359_accdet_irq,
-@@ -1025,29 +1055,21 @@
+@@ -1025,29 +1056,21 @@
  		}
  	}
  
