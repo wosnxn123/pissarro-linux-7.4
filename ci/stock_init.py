@@ -2,11 +2,49 @@
 """Exercise stock Android 13 init with and without the original system partitions."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stock_ota import prepare
+from stock_ota import LOGICAL, prepare
+
+
+class StockBoot:
+    """Track first stage, policy handoff and actual second-stage coldboot."""
+
+    def __init__(self):
+        self.avb = False
+        self.policy = False
+        self.second = False
+        self.coldboot = False
+        self.verified = set()
+        self.missing = {"/" + name if name != "mi_ext" else "/mnt/vendor/mi_ext" for name in LOGICAL}
+        self.managers = {"servicemanager", "hwservicemanager", "vndservicemanager"}
+
+    def accept(self, line):
+        if "Returning avb_handle with status: Success" in line:
+            self.avb = True
+        if self.avb and "Built verity table:" in line and "restart_on_corruption" in line:
+            match = re.search(r"Built verity table: '1 (/dev/block/dm-\d+) ", line)
+            if match:
+                self.verified.add(match[1])
+        mount = re.search(r"__mount\(source=/dev/block/dm-\d+,target=([^,]+),type=ext4\)=0: Success", line)
+        if mount:
+            self.missing.discard(mount[1])
+        if "init: Loading SELinux policy" in line:
+            if self.missing or len(self.verified) != len(LOGICAL):
+                raise RuntimeError(f"Missing stock mounts {self.missing} or verity tables: {self.verified}")
+            self.policy = True
+        if self.policy and "init: init second stage started!" in line:
+            self.second = True
+        if self.second:
+            if "ueventd: Coldboot took " in line:
+                self.coldboot = True
+            match = re.search(r"init: starting service '([^']+)'", line)
+            if match:
+                self.managers.discard(match[1])
+        return self.coldboot and not self.managers
 
 
 def boot(root, uri=None):
@@ -27,7 +65,7 @@ def boot(root, uri=None):
         args += " androidboot.boot_devices=bootdevice"
     cmd += ["-device", "virtio-rng-device", "-append", args]
     started = False
-    policy = False
+    stock = StockBoot() if uri else None
     log = Path("work/logs") / ("stock-system.log" if uri else "stock-init.log")
     with log.open("w") as output, subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as vm:
@@ -38,15 +76,16 @@ def boot(root, uri=None):
                 if any(error in line for error in ("Kernel panic", "WARNING: ", "BUG: ", "Oops:",
                                                    "First stage mount skipped", "init: Failed to mount required",
                                                    "Failed to verify vbmeta digest", "Top-level vbmeta is disabled",
-                                                   "avb_slot_verify failed", "dm-verity device corrupted")):
+                                                   "avb_slot_verify failed", "dm-verity device corrupted",
+                                                   "Failed to find .fs-verity keyring id", "Failed to setup cgroups",
+                                                   "Failed to initialize property area", "SetupMountNamespaces failed")):
                     raise RuntimeError("Stock normal boot failed")
                 if "init first stage started!" in line:
                     started = True
-                if uri:
-                    if started and "Loading SELinux policy" in line:
-                        policy = True
-                    if policy and "init second stage started!" in line:
-                        print("Stock Android 13 init reached second stage with the original system images.")
+                if stock:
+                    if started and stock.accept(line):
+                        print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
+                              "second-stage init, ueventd coldboot and three Binder manager start requests.")
                         return
                 else:
                     marker = "partition(s) not found in /sys, waiting for their uevent(s): "
@@ -56,7 +95,8 @@ def boot(root, uri=None):
                             raise RuntimeError(f"Unexpected first-stage fstab or slot: {pending}")
                         print("Stock init reached the normal first-stage partition wait without storage.")
                         return
-            raise RuntimeError("Stock init did not reach the required boot stage")
+            progress = vars(stock) if stock else {"first_stage": started}
+            raise RuntimeError(f"Stock init did not reach the required boot stage: {progress}")
         finally:
             vm.terminate()
 

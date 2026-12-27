@@ -22,7 +22,7 @@
 
 &chosen {
 	/* LK supplies the ramdisk, slot and androidboot properties. */
-	bootargs = "firmware_class.path=/vendor/firmware loop.max_part=7";
+	bootargs = "firmware_class.path=/vendor/firmware loop.max_part=7 bq27xxx_battery.poll_interval=8";
 	/delete-property/ kaslr-seed;
 };
 
@@ -123,7 +123,7 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 		fuel-gauge@55 {
-			compatible = "ti,bq28z610";
+			compatible = "xiaomi,pissarro-gauge";
 			reg = <0x55>;
 		};
 	};

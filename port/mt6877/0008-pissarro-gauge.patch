@@ -1,0 +1,104 @@
+--- a/drivers/power/supply/bq27xxx_battery_i2c.c
++++ b/drivers/power/supply/bq27xxx_battery_i2c.c
+@@ -59,10 +59,10 @@
+ 		break;
+ 	} while (1);
+ 
+-	if (ret < 0)
+-		return ret;
+-
+-	if (!single)
++	if (ret != ARRAY_SIZE(msg))
++		return ret < 0 ? ret : -EIO;
++
++	if (!single)
+ 		ret = get_unaligned_le16(data);
+ 	else
+ 		ret = data[0];
+@@ -252,7 +252,8 @@
+ 	{ .name = "bq27426", .driver_data = BQ27426 },
+ 	{ .name = "bq27441", .driver_data = BQ27441 },
+ 	{ .name = "bq27621", .driver_data = BQ27621 },
+-	{ .name = "bq27z561", .driver_data = BQ27Z561 },
++	{ .name = "pissarro-gauge" }, /* pack identified before setup */
++	{ .name = "bq27z561", .driver_data = BQ27Z561 },
+ 	{ .name = "bq27z746", .driver_data = BQ27Z746 },
+ 	{ .name = "bq28z610", .driver_data = BQ28Z610 },
+ 	{ .name = "bq28z620", .driver_data = BQ28Z620 },
+@@ -291,7 +292,8 @@
+ 	{ .compatible = "ti,bq27426" },
+ 	{ .compatible = "ti,bq27441" },
+ 	{ .compatible = "ti,bq27621" },
+-	{ .compatible = "ti,bq27z561" },
++	{ .compatible = "xiaomi,pissarro-gauge" },
++	{ .compatible = "ti,bq27z561" },
+ 	{ .compatible = "ti,bq27z746" },
+ 	{ .compatible = "ti,bq28z610" },
+ 	{ .compatible = "ti,bq28z620" },
+--- a/drivers/power/supply/bq27xxx_battery.c
++++ b/drivers/power/supply/bq27xxx_battery.c
+@@ -2237,9 +2237,12 @@
+ 	mod_delayed_work(system_percpu_wq, &di->work, HZ / 2);
+ }
+ 
+-int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
+-{
+-	struct power_supply_desc *psy_desc;
++#include "pissarro_gauge.h"
++
++int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
++{
++	bool autodetect = !di->chip;
++	struct power_supply_desc *psy_desc;
+ 	struct power_supply_config psy_cfg = {
+ 		.fwnode = dev_fwnode(di->dev),
+ 		.drv_data = di,
+@@ -2251,7 +2254,12 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	di->regs       = bq27xxx_chip_data[di->chip].regs;
++	if (autodetect) {
++		ret = pissarro_detect_gauge(di);
++		if (ret)
++			return dev_err_probe(di->dev, ret, "cannot identify fuel gauge\n");
++	}
++	di->regs       = bq27xxx_chip_data[di->chip].regs;
+ 	di->unseal_key = bq27xxx_chip_data[di->chip].unseal_key;
+ 	di->dm_regs    = bq27xxx_chip_data[di->chip].dm_regs;
+ 	di->opts       = bq27xxx_chip_data[di->chip].opts;
+@@ -2265,7 +2273,15 @@
+ 	psy_desc->properties = bq27xxx_chip_data[di->chip].props;
+ 	psy_desc->num_properties = bq27xxx_chip_data[di->chip].props_size;
+ 	psy_desc->get_property = bq27xxx_battery_get_property;
+-	psy_desc->external_power_changed = bq27xxx_external_power_changed;
++	psy_desc->external_power_changed = bq27xxx_external_power_changed;
++	if (autodetect) {
++		psy_desc->name = "battery";
++		psy_desc->properties = pissarro_battery_props;
++		psy_desc->num_properties = ARRAY_SIZE(pissarro_battery_props);
++		psy_desc->get_property = pissarro_battery_get;
++		psy_cfg.supplied_to = pissarro_consumers;
++		psy_cfg.num_supplicants = ARRAY_SIZE(pissarro_consumers);
++	}
+ 
+ 	/* Cancel the poll work after the power_supply is unregistered. */
+ 	ret = devm_delayed_work_autocancel(di->dev, &di->work,
+@@ -2278,7 +2294,16 @@
+ 		return dev_err_probe(di->dev, PTR_ERR(di->bat),
+ 				     "failed to register battery\n");
+ 
+-	bq27xxx_battery_settings(di);
++	if (autodetect) {
++		struct power_supply_config cfg = { .drv_data = di };
++		struct power_supply *bms;
++
++		bms = devm_power_supply_register(di->dev, &pissarro_bms_desc, &cfg);
++		if (IS_ERR(bms))
++			return dev_err_probe(di->dev, PTR_ERR(bms), "failed to register bms\n");
++	} else {
++		bq27xxx_battery_settings(di);
++	}
+ 	bq27xxx_battery_update(di);
+ 
+ 	mutex_lock(&bq27xxx_list_lock);

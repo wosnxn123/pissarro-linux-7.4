@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
 
 static void fail(const char *message)
@@ -22,6 +23,30 @@ static void fail(const char *message)
 	perror(message);
 	reboot(RB_POWER_OFF);
 	_exit(1);
+}
+
+static void check_gauge(void)
+{
+	unsigned char name[PISSARRO_MAC_BYTES] = {
+		0x4a, 0, 'B', 'Q', '2', '7', 'Z', '5', '6', '1', [34] = 0xc3, 12,
+	};
+	unsigned char cells[] = {0xa0, 0x0f, 0x04, 0x10};
+
+	if (!pissarro_mac_valid(name, PISSARRO_DEVICE_NAME, 8) ||
+	    pissarro_mac_valid(name, PISSARRO_DASTATUS1, 4) ||
+	    pissarro_mac_valid(name, PISSARRO_DEVICE_NAME, 9) ||
+	    pissarro_cells((char *)name + 2) != 1 || pissarro_cells("NFG1000A") != 1 ||
+	    pissarro_cells("nfg1000b") != 1 || pissarro_cells("BQ28Z610") != 2 ||
+	    pissarro_cells("BQ28Z620") || pissarro_pack_uv(cells) != 8200000)
+		fail("fuel gauge model and cell data");
+	name[3] ^= 1;
+	if (pissarro_mac_valid(name, PISSARRO_DEVICE_NAME, 8))
+		fail("fuel gauge checksum");
+	name[35] = 0xff;
+	cells[2] = cells[3] = 0xff;
+	if (pissarro_mac_valid(name, PISSARRO_DEVICE_NAME, 8) || pissarro_pack_uv(cells))
+		fail("fuel gauge frame length or missing cell");
+	puts("Pissarro gauge model, checksum, frame size and dual-cell conversion passed");
 }
 
 static void check_lvts(void)
@@ -168,6 +193,7 @@ int main(void)
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
 	check_lvts();
+	check_gauge();
 	check_program("/memory64");
 	check_program("/memory32");
 	check_program("/storage");

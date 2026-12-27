@@ -78,7 +78,7 @@ jobs:
         run: bash ci/kernel.sh
       - name: Boot both LK layouts on QEMU virt and probe Android interfaces
         run: bash ci/boot.sh
-      - name: Boot Xiaomi Android 13 through SELinux and second-stage init on virtual storage
+      - name: Check Xiaomi Android 13 AVB, mounts, SELinux, ueventd and Binder service start requests
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
         timeout-minutes: 17
         run: |
