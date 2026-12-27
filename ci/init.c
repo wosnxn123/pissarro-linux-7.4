@@ -414,6 +414,7 @@ int main(void)
 	check_program("/memory64");
 	check_program("/memory32");
 	check_program("/storage");
+	check_program("/network");
 	check_usb();
 	check_cgroups();
 	check_program("/schedtune");

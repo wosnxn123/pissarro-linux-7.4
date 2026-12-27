@@ -1,0 +1,291 @@
+--- a/net/netfilter/xt_IDLETIMER.c
++++ b/net/netfilter/xt_IDLETIMER.c
+@@ -28,7 +28,9 @@
+ #include <linux/kobject.h>
+ #include <linux/workqueue.h>
+ #include <linux/sysfs.h>
+-#include <net/net_namespace.h>
++#include <net/net_namespace.h>
++#include <net/sock.h>
++#include <net/inet_sock.h>
+ 
+ struct idletimer_tg {
+ 	struct list_head entry;
+@@ -40,7 +42,12 @@
+ 	struct device_attribute attr;
+ 
+ 	unsigned int refcnt;
+-	u8 timer_type;
++	u8 timer_type;
++	bool send_nl_msg, active;
++	spinlock_t lock;
++	struct hrtimer inactivity;
++	ktime_t deadline, idle_at, active_at;
++	uid_t uid;
+ };
+ 
+ static LIST_HEAD(idletimer_tg_list);
+@@ -72,8 +79,19 @@
+ 	mutex_lock(&list_mutex);
+ 
+ 	timer =	__idletimer_tg_find_by_label(attr->attr.name);
+-	if (timer) {
+-		if (timer->timer_type & XT_IDLETIMER_ALARM) {
++	if (timer && timer->send_nl_msg) {
++		ktime_t left;
++
++		spin_lock_bh(&timer->lock);
++		left = ktime_sub(timer->deadline, ktime_get_boottime());
++		spin_unlock_bh(&timer->lock);
++		mutex_unlock(&list_mutex);
++		if (left <= 0)
++			return sysfs_emit(buf, "0 %lld\n", ktime_divns(-left, NSEC_PER_SEC));
++		return sysfs_emit(buf, "%lld\n", ktime_divns(left, NSEC_PER_SEC));
++	}
++	if (timer) {
++		if (timer->timer_type & XT_IDLETIMER_ALARM) {
+ 			ktime_t expires_alarm = alarm_expires_remaining(&timer->alarm);
+ 			ktimespec = ktime_to_timespec64(expires_alarm);
+ 			time_diff = ktimespec.tv_sec;
+@@ -91,12 +109,92 @@
+ 	return sysfs_emit(buf, "0\n");
+ }
+ 
+-static void idletimer_tg_work(struct work_struct *work)
+-{
+-	struct idletimer_tg *timer = container_of(work, struct idletimer_tg,
+-						  work);
+-
+-	sysfs_notify(idletimer_tg_kobj, NULL, timer->attr.attr.name);
++/* Android v1 --send_nl_msg: report both edges, including an idle interval
++ * ending before the expiry work gets CPU time. CLOCK_BOOTTIME accounts for
++ * suspend without waking the system unless --alarm is explicitly requested.
++ */
++static enum hrtimer_restart idletimer_idle(struct hrtimer *hr)
++{
++	struct idletimer_tg *t = container_of(hr, struct idletimer_tg, inactivity);
++
++	schedule_work(&t->work);
++	return HRTIMER_NORESTART;
++}
++
++static void idletimer_update(struct idletimer_tg *t, unsigned int timeout,
++			     const struct sk_buff *skb)
++{
++	ktime_t now;
++
++	spin_lock_bh(&t->lock);
++	now = ktime_get_boottime();
++	if (skb && now >= t->deadline) {
++		struct sock *sk = skb_to_full_sk(skb);
++
++		if (t->active)
++			t->idle_at = t->deadline;
++		t->active_at = now;
++		t->uid = sk && sk_fullsock(sk) ? from_kuid_munged(&init_user_ns, sk_uid(sk)) : 0;
++		schedule_work(&t->work);
++	}
++	t->active = true;
++	t->deadline = ktime_add(now, ktime_set(timeout, 0));
++	if (t->timer_type & XT_IDLETIMER_ALARM) {
++		if (!alarm_start_timer(&t->alarm, t->deadline, false))
++			schedule_work(&t->work);
++	} else {
++		hrtimer_start(&t->inactivity, t->deadline, HRTIMER_MODE_ABS_SOFT);
++	}
++	spin_unlock_bh(&t->lock);
++}
++
++static void idletimer_event(struct idletimer_tg *t, bool active, ktime_t when, uid_t uid)
++{
++	char label[MAX_IDLETIMER_LABEL_SIZE + sizeof("INTERFACE=")];
++	char state[sizeof("STATE=inactive")], timestamp[32], user[16];
++	char *env[] = { label, state, timestamp, user, NULL };
++
++	snprintf(label, sizeof(label), "INTERFACE=%s", t->attr.attr.name);
++	snprintf(state, sizeof(state), "STATE=%s", active ? "active" : "inactive");
++	snprintf(timestamp, sizeof(timestamp), "TIME_NS=%lld", ktime_to_ns(when));
++	if (active)
++		snprintf(user, sizeof(user), "UID=%u", uid);
++	else
++		strscpy(user, "UID=");
++	kobject_uevent_env(idletimer_tg_kobj, KOBJ_CHANGE, env);
++}
++
++static void idletimer_notify(struct idletimer_tg *t)
++{
++	ktime_t idle, active;
++	uid_t uid;
++
++	spin_lock_bh(&t->lock);
++	if (t->active && ktime_get_boottime() >= t->deadline) {
++		t->active = false;
++		t->idle_at = t->deadline;
++	}
++	idle = t->idle_at;
++	active = t->active_at;
++	uid = t->uid;
++	t->idle_at = t->active_at = 0;
++	spin_unlock_bh(&t->lock);
++	if (idle && (!active || idle <= active))
++		idletimer_event(t, false, idle, 0);
++	if (active)
++		idletimer_event(t, true, active, uid);
++	if (idle && active && idle > active)
++		idletimer_event(t, false, idle, 0);
++}
++
++static void idletimer_tg_work(struct work_struct *work)
++{
++	struct idletimer_tg *timer = container_of(work, struct idletimer_tg,
++						  work);
++
++	sysfs_notify(idletimer_tg_kobj, NULL, timer->attr.attr.name);
++	if (timer->send_nl_msg)
++		idletimer_notify(timer);
+ }
+ 
+ static void idletimer_tg_expired(struct timer_list *t)
+@@ -197,7 +295,7 @@
+ {
+ 	int ret;
+ 
+-	info->timer = kmalloc_obj(*info->timer, GFP_KERNEL_ACCOUNT);
++	info->timer = kzalloc_obj(*info->timer, GFP_KERNEL_ACCOUNT);
+ 	if (!info->timer) {
+ 		ret = -ENOMEM;
+ 		goto out;
+@@ -226,17 +324,26 @@
+ 	kobject_uevent(idletimer_tg_kobj,KOBJ_ADD);
+ 
+ 	list_add(&info->timer->entry, &idletimer_tg_list);
+-	info->timer->timer_type = info->timer_type;
+-	info->timer->refcnt = 1;
+-
+-	INIT_WORK(&info->timer->work, idletimer_tg_work);
+-
+-	if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
+-		alarm_init(&info->timer->alarm, ALARM_BOOTTIME,
+-			   idletimer_tg_alarmproc);
+-		info->timer->alarm.data = info->timer;
+-		idletimer_start_alarm_sec(info->timer, info->timeout);
+-	} else {
++	info->timer->timer_type = info->timer_type;
++	info->timer->refcnt = 1;
++
++	INIT_WORK(&info->timer->work, idletimer_tg_work);
++
++	if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
++		alarm_init(&info->timer->alarm, ALARM_BOOTTIME,
++			   idletimer_tg_alarmproc);
++		info->timer->alarm.data = info->timer;
++	}
++	info->timer->send_nl_msg = info->send_nl_msg;
++	if (info->send_nl_msg) {
++		spin_lock_init(&info->timer->lock);
++		if (!(info->timer_type & XT_IDLETIMER_ALARM))
++			hrtimer_setup(&info->timer->inactivity, idletimer_idle,
++				      CLOCK_BOOTTIME, HRTIMER_MODE_ABS_SOFT);
++		idletimer_update(info->timer, info->timeout, NULL);
++	} else if (info->timer_type & XT_IDLETIMER_ALARM) {
++		idletimer_start_alarm_sec(info->timer, info->timeout);
++	} else {
+ 		timer_setup(&info->timer->timer, idletimer_tg_expired, 0);
+ 		mod_timer(&info->timer->timer,
+ 				secs_to_jiffies(info->timeout) + jiffies);
+@@ -272,9 +379,11 @@
+ static unsigned int idletimer_tg_target_v1(struct sk_buff *skb,
+ 					 const struct xt_action_param *par)
+ {
+-	const struct idletimer_tg_info_v1 *info = par->targinfo;
+-
+-	if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
++	const struct idletimer_tg_info_v1 *info = par->targinfo;
++
++	if (info->send_nl_msg) {
++		idletimer_update(info->timer, info->timeout, skb);
++	} else if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
+ 		idletimer_start_alarm_sec(info->timer, info->timeout);
+ 	} else {
+ 		mod_timer(&info->timer->timer,
+@@ -318,8 +427,8 @@
+ 	mutex_lock(&list_mutex);
+ 
+ 	info->timer = __idletimer_tg_find_by_label(info->label);
+-	if (info->timer) {
+-		if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
++	if (info->timer) {
++		if (info->timer->send_nl_msg || info->timer->timer_type & XT_IDLETIMER_ALARM) {
+ 			mutex_unlock(&list_mutex);
+ 			pr_info_ratelimited("Adding/Replacing rule with same label and different timer type is not allowed\n");
+ 			return -EINVAL;
+@@ -348,8 +457,8 @@
+ 	if (!net_eq(par->net, &init_net))
+ 		return -EOPNOTSUPP;
+ 
+-	if (info->send_nl_msg)
+-		return -EOPNOTSUPP;
++	if (info->send_nl_msg > 1)
++		return -EINVAL;
+ 
+ 	ret = idletimer_tg_helper((struct idletimer_tg_info *)info);
+ 	if(ret < 0)
+@@ -362,14 +471,22 @@
+ 
+ 	info->timer = __idletimer_tg_find_by_label(info->label);
+ 	if (info->timer) {
+-		if (info->timer->timer_type != info->timer_type) {
+-			mutex_unlock(&list_mutex);
+-			pr_info_ratelimited("Adding/Replacing rule with same label and different timer type is not allowed\n");
+-			return -EINVAL;
+-		}
+-
+-		info->timer->refcnt++;
+-		if (info->timer_type & XT_IDLETIMER_ALARM) {
++		if (info->timer->timer_type != info->timer_type ||
++		    info->timer->send_nl_msg != info->send_nl_msg) {
++			mutex_unlock(&list_mutex);
++			pr_info_ratelimited("Adding/Replacing rule with same label and different timer type is not allowed\n");
++			return -EINVAL;
++		}
++
++		info->timer->refcnt++;
++		/* A named timer spans IPv4 and IPv6. Installing the peer rule
++		 * is not packet activity and must not extend the idle deadline.
++		 */
++		if (info->send_nl_msg) {
++			mutex_unlock(&list_mutex);
++			return 0;
++		}
++		if (info->timer_type & XT_IDLETIMER_ALARM) {
+ 			/* calculate remaining expiry time */
+ 			ktime_t tout = alarm_expires_remaining(&info->timer->alarm);
+ 			struct timespec64 ktimespec = ktime_to_timespec64(tout);
+@@ -427,9 +544,11 @@
+ 	list_del(&info->timer->entry);
+ 	mutex_unlock(&list_mutex);
+ 
+-	if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
+-		alarm_cancel(&info->timer->alarm);
+-	} else {
++	if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
++		alarm_cancel(&info->timer->alarm);
++	} else if (info->send_nl_msg) {
++		hrtimer_cancel(&info->timer->inactivity);
++	} else {
+ 		timer_shutdown_sync(&info->timer->timer);
+ 	}
+ 	cancel_work_sync(&info->timer->work);
+diff --git a/include/uapi/linux/netfilter/xt_IDLETIMER.h b/include/uapi/linux/netfilter/xt_IDLETIMER.h
+index 7bfb31a..104ac32 100644
+--- a/include/uapi/linux/netfilter/xt_IDLETIMER.h
++++ b/include/uapi/linux/netfilter/xt_IDLETIMER.h
+@@ -33,7 +33,7 @@ struct idletimer_tg_info_v1 {
+ 
+ 	char label[MAX_IDLETIMER_LABEL_SIZE];
+ 
+-	__u8 send_nl_msg;   /* unused: for compatibility with Android */
++	__u8 send_nl_msg;
+ 	__u8 timer_type;
+ 
+ 	/* for kernel module internal use only */

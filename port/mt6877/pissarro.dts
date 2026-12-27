@@ -49,6 +49,7 @@
 &cpu5 { capacity-dmips-mhz = <269>; };
 &cpu6 { compatible = "arm,cortex-a78"; capacity-dmips-mhz = <927>; };
 &cpu7 { compatible = "arm,cortex-a78"; capacity-dmips-mhz = <927>; };
+&hwrng { compatible = "mediatek,mt6877-rng", "mediatek,mt67xx-rng"; };
 &clk26m { clock-output-names = "clk26m"; };
 &clk32k { clock-output-names = "clk32k"; };
 &infracfg_ao_clk { #reset-cells = <1>; };

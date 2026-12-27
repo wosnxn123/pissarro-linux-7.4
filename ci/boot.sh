@@ -23,7 +23,7 @@ cp work/lk work/aligned
 printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
 printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
 
-for program in init storage schedtune; do
+for program in init storage schedtune network; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
@@ -44,6 +44,7 @@ dir /metadata 755 0 0
 dir /data 755 0 0
 file /storage work/storage 755 0 0
 file /schedtune work/schedtune 755 0 0
+file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
 file /mtp32 work/mtp-arm-linux-gnueabihf 755 0 0

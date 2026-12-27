@@ -38,7 +38,9 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     BLK_INLINE_ENCRYPTION_FALLBACK DM_USER EFI_PARTITION EXT4_FS EXT4_FS_SECURITY F2FS_FS EROFS_FS OVERLAY_FS \
     BLK_DEV_THROTTLING MQ_IOSCHED_DEADLINE ZRAM ZRAM_BACKEND_LZ4 SWAP DMA_SHARED_BUFFER \
     BATTERY_BQ27XXX BATTERY_BQ27XXX_I2C DMABUF_HEAPS_SYSTEM MTK_ION ASHMEM \
-    VIRTIO_MMIO VIRTIO_BLK HW_RANDOM_VIRTIO; do
+    NETFILTER_XT_MATCH_QUOTA2 NETFILTER_XT_MATCH_QUOTA2_LOG NETFILTER_XT_TARGET_IDLETIMER \
+    NETFILTER_XT_TARGET_NFLOG NETFILTER_XT_CONNMARK IP6_NF_MATCH_RPFILTER XFRM_INTERFACE INET_DIAG_DESTROY \
+    VIRTIO_MMIO VIRTIO_BLK HW_RANDOM_VIRTIO HW_RANDOM_MTK; do
     if ! grep -qx "CONFIG_$name=y" "$out/.config"; then
         echo "::error::Required built-in missing: $name"
         missing=1
@@ -50,6 +52,7 @@ grep -qx '# CONFIG_DEVTMPFS is not set' "$out/.config"
 # Compile newly ported drivers before the rest of the tree to surface API drift early.
 echo '::group::Build ported drivers'
 make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
+    drivers/char/hw_random/mtk-rng.o net/netfilter/xt_quota2.o net/netfilter/xt_IDLETIMER.o \
     drivers/block/zram/zram_drv.o drivers/md/dm-default-key.o drivers/md/dm-user.o \
     drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
     drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o \

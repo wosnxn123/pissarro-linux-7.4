@@ -44,6 +44,7 @@ check_board() {
         [[ $actual == "$4" ]] || { echo "$board: $2 $3: '$actual', expected '$4'" >&2; exit 1; }
     }
     expect s /sleep@10006000 compatible mediatek,sleep
+    expect s /hwrng compatible 'mediatek,mt6877-rng mediatek,mt67xx-rng'
     expect s /dramc@10230000 compatible 'mediatek,mt6877-dramc mediatek,common-dramc'
     expect s /emicen@10219000 compatible 'mediatek,mt6877-emicen mediatek,common-emicen'
     expect s /scp@10500000 compatible mediatek,scp

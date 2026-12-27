@@ -1,0 +1,66 @@
+--- a/drivers/char/hw_random/mtk-rng.c
++++ b/drivers/char/hw_random/mtk-rng.c
+@@ -34,7 +34,10 @@
+ #define RNG_DATA			0x08
+ 
+ /* Driver feature flags */
+-#define MTK_RNG_SMC			BIT(0)
++#define MTK_RNG_SMC			BIT(0)
++#define MTK_RNG_MT67XX			BIT(1)
++#define MT67XX_RNG_MAGIC		0x74726e67
++#define MT67XX_SIP_GET_RND		MTK_SIP_SMC_CMD(0x26a)
+ 
+ #define MTK_SIP_KERNEL_GET_RND		MTK_SIP_SMC_CMD(0x550)
+ 
+@@ -133,7 +136,30 @@
+ 	return retval || !wait ? retval : -EIO;
+ }
+ 
+-static bool mtk_rng_hw_accessible(struct mtk_rng *priv)
++/* The MT6877 SiP ABI returns four words, not status followed by one word.
++ * Read through firmware only: the DT also describes a secure MMIO bank.
++ */
++static int mt67xx_rng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
++{
++	struct arm_smccc_res res;
++	u32 data[4];
++	size_t size = min(max, sizeof(data));
++
++	arm_smccc_smc(MT67XX_SIP_GET_RND, MT67XX_RNG_MAGIC, 0, 0, 0, 0, 0, 0, &res);
++	if ((s32)res.a0 >= SIP_SVC_E_PERMISSION_DENIED && (s32)res.a0 < 0)
++		return -EIO;
++	data[0] = res.a0;
++	data[1] = res.a1;
++	data[2] = res.a2;
++	data[3] = res.a3;
++	if (data[0] == data[1] && data[1] == data[2] && data[2] == data[3])
++		return -EIO;
++	memcpy(buf, data, size);
++	memzero_explicit(data, sizeof(data));
++	return size;
++}
++
++static bool mtk_rng_hw_accessible(struct mtk_rng *priv)
+ {
+ 	u32 val;
+ 	int err;
+@@ -201,7 +227,8 @@
+ 	if (priv->flags & MTK_RNG_SMC) {
+ 		if (!IS_ENABLED(CONFIG_HAVE_ARM_SMCCC))
+ 			return -ENODEV;
+-		priv->rng.read = mtk_rng_read_smc;
++		priv->rng.read = (priv->flags & MTK_RNG_MT67XX) ?
++			mt67xx_rng_read : mtk_rng_read_smc;
+ 	} else {
+ #ifndef CONFIG_PM
+ 		priv->rng.init = mtk_rng_init;
+@@ -262,7 +289,8 @@
+ #endif	/* CONFIG_PM */
+ 
+ static const struct of_device_id mtk_rng_match[] = {
+-	{ .compatible = "mediatek,mt7623-rng" },
++	{ .compatible = "mediatek,mt6877-rng", .data = (void *)(MTK_RNG_SMC | MTK_RNG_MT67XX) },
++	{ .compatible = "mediatek,mt7623-rng" },
+ 	{ .compatible = "mediatek,mt7981-rng", .data = (void *)MTK_RNG_SMC },
+ 	{ .compatible = "mediatek,mt7986-rng" },
+ 	{ .compatible = "mediatek,mt7987-rng", .data = (void *)MTK_RNG_SMC },
