@@ -1,0 +1,121 @@
+Subject: [PATCH] sched: Android CPU controller latency hints
+
+Expose the Android common 13 CPU group ABI independently of the older
+SchedTune hierarchy. Fair wakeups use the idle-sibling search even on
+machines which have no energy model for the firmware-controlled OPPs.
+
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -9934,9 +9934,10 @@
+ 			return cpu;
+ 
+ #ifdef CONFIG_ANDROID_SCHEDTUNE
+-		if (!sync && !cgroup_subsys_on_dfl(schedtune_cgrp_subsys) &&
+-		    schedtune_prefer_idle(p) && cpu_active(prev_cpu) &&
+-		    cpumask_test_cpu(prev_cpu, p->cpus_ptr)) {
++		if (!sync && cpu_active(prev_cpu) && cpumask_test_cpu(prev_cpu, p->cpus_ptr) &&
++		    (READ_ONCE(task_group(p)->latency_sensitive) ||
++		     (!cgroup_subsys_on_dfl(schedtune_cgrp_subsys) &&
++		      schedtune_prefer_idle(p)))) {
+ 			int idle = select_idle_sibling(p, prev_cpu, prev_cpu);
+ 
+ 			if (available_idle_cpu(idle) && task_fits_cpu(p, idle))
+
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -521,7 +521,10 @@
+ 
+ #ifdef CONFIG_UCLAMP_TASK_GROUP
+ 	/* The two decimal precision [%] value requested from user-space */
+-	unsigned int		uclamp_pct[UCLAMP_CNT];
++	unsigned int		uclamp_pct[UCLAMP_CNT];
++#ifdef CONFIG_ANDROID_SCHEDTUNE
++	bool			latency_sensitive;
++#endif
+ 	/* Clamp values requested for a task group */
+ 	struct uclamp_se	uclamp_req[UCLAMP_CNT];
+ 	/* Effective clamp values used for a task group */
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -9816,11 +9816,26 @@
+ 	return 0;
+ }
+ 
+-static int cpu_uclamp_max_show(struct seq_file *sf, void *v)
+-{
+-	cpu_uclamp_print(sf, UCLAMP_MAX);
+-	return 0;
+-}
++static int cpu_uclamp_max_show(struct seq_file *sf, void *v)
++{
++	cpu_uclamp_print(sf, UCLAMP_MAX);
++	return 0;
++}
++
++#ifdef CONFIG_ANDROID_SCHEDTUNE
++static int cpu_uclamp_ls_write(struct cgroup_subsys_state *css, struct cftype *cft, u64 val)
++{
++	if (val > 1)
++		return -EINVAL;
++	WRITE_ONCE(css_tg(css)->latency_sensitive, !!val);
++	return 0;
++}
++
++static u64 cpu_uclamp_ls_read(struct cgroup_subsys_state *css, struct cftype *cft)
++{
++	return READ_ONCE(css_tg(css)->latency_sensitive);
++}
++#endif
+ #endif /* CONFIG_UCLAMP_TASK_GROUP */
+ 
+ DEFINE_MUTEX(cpu_weight_mutex);
+@@ -10337,11 +10352,19 @@
+ 	{
+ 		.name = "uclamp.max",
+ 		.flags = CFTYPE_NOT_ON_ROOT,
+-		.seq_show = cpu_uclamp_max_show,
+-		.write = cpu_uclamp_max_write,
+-	},
+-#endif
+-	{ }	/* Terminate */
++		.seq_show = cpu_uclamp_max_show,
++		.write = cpu_uclamp_max_write,
++	},
++#ifdef CONFIG_ANDROID_SCHEDTUNE
++	{
++		.name = "uclamp.latency_sensitive",
++		.flags = CFTYPE_NOT_ON_ROOT,
++		.read_u64 = cpu_uclamp_ls_read,
++		.write_u64 = cpu_uclamp_ls_write,
++	},
++#endif
++#endif
++	{ }	/* Terminate */
+ };
+ 
+ #ifdef CONFIG_RT_GROUP_SCHED
+@@ -10606,11 +10629,19 @@
+ 	{
+ 		.name = "uclamp.max",
+ 		.flags = CFTYPE_NOT_ON_ROOT,
+-		.seq_show = cpu_uclamp_max_show,
+-		.write = cpu_uclamp_max_write,
+-	},
+-#endif /* CONFIG_UCLAMP_TASK_GROUP */
+-	{ }	/* terminate */
++		.seq_show = cpu_uclamp_max_show,
++		.write = cpu_uclamp_max_write,
++	},
++#ifdef CONFIG_ANDROID_SCHEDTUNE
++	{
++		.name = "uclamp.latency_sensitive",
++		.flags = CFTYPE_NOT_ON_ROOT,
++		.read_u64 = cpu_uclamp_ls_read,
++		.write_u64 = cpu_uclamp_ls_write,
++	},
++#endif
++#endif /* CONFIG_UCLAMP_TASK_GROUP */
++	{ }	/* terminate */
+ };
+ 
+ struct cgroup_subsys cpu_cgrp_subsys = {

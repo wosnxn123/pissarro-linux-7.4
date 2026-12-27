@@ -133,6 +133,17 @@ static void check_mapper(void)
 	close(fd);
 }
 
+static void check_zram(void)
+{
+	FILE *attr = fopen("/sys/block/zram0/max_comp_streams", "r");
+	long streams;
+
+	if (!attr || fscanf(attr, "%ld", &streams) != 1 || streams != sysconf(_SC_NPROCESSORS_ONLN))
+		fail("ZRAM per-CPU streams");
+	fclose(attr);
+	printf("ZRAM compression streams: %ld online CPUs\n", streams);
+}
+
 static void check_cgroups(void)
 {
 	static const struct {
@@ -219,6 +230,7 @@ int main(void)
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
+	check_zram();
 	check_lvts();
 	check_gauge();
 	check_source();

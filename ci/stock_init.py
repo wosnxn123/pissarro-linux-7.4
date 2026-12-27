@@ -7,7 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stock_ota import LOGICAL, prepare
+from stock_ota import EARLY_EXT4, LOGICAL, prepare
 
 
 class StockBoot:
@@ -22,6 +22,9 @@ class StockBoot:
         self.missing = {"/" + name if name != "mi_ext" else "/mnt/vendor/mi_ext" for name in LOGICAL}
         self.managers = {"servicemanager", "hwservicemanager", "vndservicemanager"}
         self.contexts = {"binder", "hwbinder", "vndbinder"}
+        self.early = set(EARLY_EXT4.values())
+        self.overlays = {"/product/app", "/product/lib64", "/system/framework", "/system/lib64"}
+        self.swap = False
 
     def accept(self, line):
         if "Returning avb_handle with status: Success" in line:
@@ -52,7 +55,16 @@ class StockBoot:
                 if event[2] == "0":
                     raise RuntimeError(f"Lost Binder context manager for {event[1]}")
                 self.contexts.discard(event[1])
-        return self.coldboot and not self.managers and not self.contexts
+            early = re.search(r"__mount\(source=/dev/block/[^,]+,target=([^,]+),type=ext4\)=0: Success", line)
+            if early:
+                self.early.discard(early[1])
+            overlay = re.search(r"__mount\(source=overlay,target=([^,]+),type=overlay\)=0: Success", line)
+            if overlay:
+                self.overlays.discard(overlay[1])
+            if re.search(r"Adding [1-9]\d*k swap on /dev/block/zram0\.", line):
+                self.swap = True
+        return (self.coldboot and not self.managers and not self.contexts and
+                not self.early and not self.overlays and self.swap)
 
 
 def boot(root, uri=None):
@@ -62,7 +74,8 @@ def boot(root, uri=None):
             "buildvariant=user androidboot.hardware=mt6877 androidboot.slot_suffix=_a "
             "androidboot.force_normal_boot=1")
     cmd = ["timeout", "600" if uri else "60", "qemu-system-aarch64", "-machine", "virt,gic-version=3",
-           "-cpu", "max", "-smp", "2", "-m", "2048", "-display", "none", "-monitor", "none",
+           # Stock init assigns threads to CPU sets 0-7, 4-7, and 0-5.
+           "-cpu", "max", "-smp", "8" if uri else "2", "-m", "2048", "-display", "none", "-monitor", "none",
            "-serial", "stdio", "-no-reboot", "-nic", "none", "-kernel", root / "repacked/kernel",
            "-initrd", root / "repacked/ramdisk"]
     if uri:
@@ -97,6 +110,8 @@ def boot(root, uri=None):
                                                    "Failed to find .fs-verity keyring id", "Failed to setup cgroups",
                                                    "Optional schedtune cgroup controller is not mounted",
                                                    "Failed to setup schedtune cgroup", 'comm="kdevtmpfs"',
+                                                   "Unable to open zram conf", "fs_mgr_swapon_all() failed",
+                                                   "Math result not representable", "cpu.uclamp.latency_sensitive': open() failed",
                                                    "Failed to initialize property area", "SetupMountNamespaces failed")):
                     raise RuntimeError("Stock normal boot failed")
                 if "init first stage started!" in line:
@@ -104,7 +119,8 @@ def boot(root, uri=None):
                 if stock:
                     if started and stock.accept(line):
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
-                              "second-stage init, ueventd coldboot and three registered Binder context managers.")
+                              "second-stage init, ueventd coldboot, three registered Binder context managers, "
+                              "Xiaomi overlays, six empty ext4 mounts and active ZRAM swap.")
                         return
                 else:
                     marker = "partition(s) not found in /sys, waiting for their uevent(s): "

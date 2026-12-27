@@ -30,6 +30,16 @@ static void set(const char *path, const char *value, int error)
 	close(fd);
 }
 
+static int hint(const char *path)
+{
+	int value;
+	FILE *fp = fopen(path, "r");
+
+	CHECK(fp && fscanf(fp, "%d", &value) == 1);
+	fclose(fp);
+	return value;
+}
+
 static void effective(int min, int max)
 {
 	char line[200];
@@ -58,6 +68,12 @@ int main(void)
 	set(TUNE "util.max.pct", "101", ERANGE);
 	set(TUNE "boost", "101", EINVAL);
 	set(TUNE "prefer_idle", "1", 0);
+	CHECK(hint(CPU "cpu.uclamp.latency_sensitive") == 0);
+	set(CPU "cpu.uclamp.latency_sensitive", "1", 0);
+	set(CPU "cpu.uclamp.latency_sensitive", "2", EINVAL);
+	set(TUNE "prefer_idle", "0", 0);
+	CHECK(hint(CPU "cpu.uclamp.latency_sensitive") == 1);
+	CHECK(hint(TUNE "prefer_idle") == 0);
 	set(PROFILE "tasks", "0", 0);
 	effective(256, 768);
 	set(TUNE "util.min", "400", 0);
@@ -69,6 +85,7 @@ int main(void)
 	effective(512, 512);
 	set("/dev/stune/tasks", "0", 0);
 	effective(0, 512);
+	set(CPU "cpu.uclamp.latency_sensitive", "0", 0);
 	set("/dev/cpuctl/tasks", "0", 0);
 	effective(0, 1024);
 	CHECK(rmdir(PROFILE) == 0);

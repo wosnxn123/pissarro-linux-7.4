@@ -19,6 +19,9 @@ PAYLOAD = 3868
 MANIFEST_SIZE = 233695
 LOGICAL = ("system", "vendor", "product", "system_ext", "mi_ext")
 PHYSICAL = ("boot", "vbmeta", "vbmeta_system", "vbmeta_vendor")
+# Non-personal, empty filesystems for mount_all --early in vendor/etc/fstab.mt6877.
+EARLY_EXT4 = {"rescue": "/cache", "protect1": "/mnt/vendor/protect_f", "protect2": "/mnt/vendor/protect_s",
+              "nvdata": "/mnt/vendor/nvdata", "nvcfg": "/mnt/vendor/nvcfg", "persist": "/mnt/vendor/persist"}
 
 
 def fetch(start, length, digest):
@@ -105,7 +108,8 @@ def prepare(root):
     # rest zero-filled; never extend boot, whose AVB footer is end-relative.
     layout = {p + "_a": max(sizes[p], 65536) if p.startswith("vbmeta") else sizes[p]
               for p in PHYSICAL}
-    layout.update(metadata=32 * MIB, super=total)
+    layout.update(metadata=32 * MIB, misc=4 * MIB, super=total)
+    layout.update(dict.fromkeys(EARLY_EXT4, 32 * MIB))
     table = "label: gpt\nunit: sectors\n\n"
     start = MIB
     gpt = {}
@@ -118,8 +122,9 @@ def prepare(root):
         disk.truncate(start + MIB)
         subprocess.run(["sfdisk", "--no-reread", "--no-tell-kernel", path], input=table,
                        text=True, check=True)
-        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-E",
-                        f"offset={gpt['metadata']}", path, str(layout["metadata"] // 4096)], check=True)
+        for name in ("metadata", *EARLY_EXT4):
+            subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-E",
+                            f"offset={gpt[name]}", path, str(layout[name] // 4096)], check=True)
         disk.seek(gpt["super"])
         disk.write(super_metadata(relative, sizes, total))
         deferred = []
