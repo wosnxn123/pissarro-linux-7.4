@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MICROTRUST_TEE_SUPPORT
+	bool "Pissarro Microtrust uTOS 400 transport"
+	depends on ARCH_MEDIATEK && ARM64_4K_PAGES && OF_RESERVED_MEM && SMP
+	depends on SCSI_UFS_MEDIATEK=y && RPMB=y && ZONE_DMA && DMA_SHARED_BUFFER
+	select GENERIC_ALLOCATOR
+	help
+	  Bind the stock Microtrust daemon, private GP API, Keymaster and
+	  fingerprint services to the firmware selected by the MT6877 loader.
+	  Does not provide a TrustZone OS or provision UFS storage.
+
+if MICROTRUST_TEE_SUPPORT
+config MICROTRUST_TEE_VERSION
+	string
+	default "400"
+
+config MICROTRUST_TZ_DRIVER
+	def_bool y
+
+config MICROTRUST_VFS_DRIVER
+	def_bool y
+
+config MICROTRUST_FP_DRIVER
+	def_bool y
+
+config MICROTRUST_KEYMASTER_DRIVER
+	def_bool y
+endif

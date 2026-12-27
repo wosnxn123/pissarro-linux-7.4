@@ -1,0 +1,190 @@
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -91,7 +91,9 @@
+ 
+ 	  If unsure, select N.
+ 
+-config TI_FPC202
++source "drivers/misc/mediatek/teei/400/Kconfig"
++
++config TI_FPC202
+ 	tristate "TI FPC202 Dual Port Controller"
+ 	depends on I2C
+ 	depends on GPIOLIB
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -15,7 +15,8 @@
+ obj-$(CONFIG_TIFM_CORE)       	+= tifm_core.o
+ obj-$(CONFIG_TIFM_7XX1)       	+= tifm_7xx1.o
+ obj-$(CONFIG_PHANTOM)		+= phantom.o
+-obj-$(CONFIG_RPMB)		+= rpmb-core.o
++obj-$(CONFIG_RPMB)		+= rpmb-core.o
++obj-$(CONFIG_MICROTRUST_TEE_SUPPORT)	+= mediatek/teei/400/
+ obj-$(CONFIG_QCOM_COINCELL)	+= qcom-coincell.o
+ obj-$(CONFIG_QCOM_FASTRPC)	+= fastrpc.o
+ obj-$(CONFIG_SENSORS_BH1770)	+= bh1770glc.o
+--- a/drivers/misc/mediatek/teei/400/common/include/imsg_log.h
++++ b/drivers/misc/mediatek/teei/400/common/include/imsg_log.h
+@@ -38,10 +38,7 @@
+ 
+ static inline unsigned long now_ms(void)
+ {
+-	struct timeval now_time;
+-
+-	do_gettimeofday(&now_time);
+-	return ((now_time.tv_sec * 1000000) + now_time.tv_usec)/1000;
++	return ktime_to_ms(ktime_get());
+ }
+ 
+ #define IMSG_PRINTK(fmt, ...)           pr_info(fmt, ##__VA_ARGS__)
+--- a/drivers/misc/mediatek/teei/400/tz_driver/include/teei_id.h
++++ b/drivers/misc/mediatek/teei/400/tz_driver/include/teei_id.h
+@@ -77,94 +77,18 @@
+ 
+ #define ROUND_UP(N, S) ((((N) + (S) - 1) / (S)) * (S))
+ 
+-#define Cache_line_size 32
+-/****************************************************************
+- * @brief:
+- *     Flush_Dcache_By_Area
+- * @param:
+- *     start - mva start
+- *     end   - mva end
+- * @return:
+- * ***************************************************************/
+-static inline void Flush_Dcache_By_Area(unsigned long start, unsigned long end)
+-{
+-	if (boot_soter_flag == START_STATUS) {
+-#ifdef CONFIG_ARM64
+-		__flush_dcache_area((void *)start, (end - start));
+-#else
+-		__cpuc_flush_dcache_area((void *)start, (end - start));
+-#endif
+-	}
+-
+-
+-}
+-
+-/******************************************************************
+- * @brief:
+- *     Invalidate_Dcache_By_Area
+- * @param:
+- *     start - mva start
+- *     end   - mva end
+- * @return:
+- * *****************************************************************/
+-
+-static inline void __Invalidate_Dcache_By_Area(unsigned long start,
+-						unsigned long end)
+-{
+-#ifdef CONFIG_ARM64
+-	uint64_t temp[2];
+-
+-	temp[0] = start;
+-	temp[1] = end;
+-	__asm__ volatile(
+-		"ldr x0, [%[temp], #0]\n\t"
+-		"ldr x1, [%[temp], #8]\n\t"
+-		"mrs    x3, ctr_el0\n\t"
+-		"ubfm   x3, x3, #16, #19\n\t"
+-		"mov	x2, #4\n\t"
+-		"lsl	x2, x2, x3\n\t"
+-		"dsb	sy\n\t"
+-		"sub	x3, x2, #1\n\t"
+-		"bic	x0, x0, x3\n\t"
+-		/* invalidate D line / unified line */
+-		"1:	dc      ivac, x0\n\t"
+-		"add	x0, x0, x2\n\t"
+-		"cmp	x0, x1\n\t"
+-		"b.lo	1b\n\t"
+-		"dsb	sy\n\t"
+-		: :
+-		[temp] "r" (temp)
+-		: "x0", "x1", "x2", "x3", "memory");
+-#else
+-	__asm__ __volatile__ ("dsb" : : : "memory"); /* dsb */
+-	__asm__ __volatile__ (
+-		/* Invalidate Data Cache Line (using MVA) Register */
+-		"1:  mcr p15, 0, %[i], c7, c6, 1\n"
+-		"    add %[i], %[i], %[clsz]\n"
+-		"    cmp %[i], %[end]\n"
+-		"    blo 1b\n"
+-		:
+-		[i]    "=&r" (start)
+-		:      "0"   ((unsigned long)start & (~(Cache_line_size - 1))),
+-		[end]  "r"   (end),
+-		[clsz] "i"   (Cache_line_size)
+-		: "memory");
+-
+-	/* invalidate btc */
+-	asm volatile ("mcr p15, 0, %0, c7, c5, 0" : : "r" (0) : "memory");
+-	__asm__ __volatile__ ("dsb" : : : "memory"); /* dsb */
+-
+-
+-#endif
+-}
+-
+-
+-static inline void Invalidate_Dcache_By_Area(unsigned long start,
+-						unsigned long end)
+-{
+-	if (boot_soter_flag == START_STATUS)
+-		__Invalidate_Dcache_By_Area(start, end);
+-}
++/* Stage one exchanges pages with the boot firmware before cache coherence. */
++static inline void Flush_Dcache_By_Area(unsigned long start, unsigned long end)
++{
++	if (READ_ONCE(boot_soter_flag) == START_STATUS)
++		dcache_clean_inval_poc(start, end);
++}
++
++static inline void Invalidate_Dcache_By_Area(unsigned long start, unsigned long end)
++{
++	if (READ_ONCE(boot_soter_flag) == START_STATUS)
++		dcache_inval_poc(start, end);
++}
+ 
+ /* add end */
+ #endif /* __OPEN_OTZ_ID_H_ */
+--- a/drivers/misc/mediatek/teei/400/common/include/teei_secure_api.h
++++ b/drivers/misc/mediatek/teei/400/common/include/teei_secure_api.h
+@@ -8,7 +8,8 @@
+ #ifndef _TEEI_KERN_API_
+ #define _TEEI_KERN_API_
+ 
+-#include <linux/arm-smccc.h>
++#include <linux/arm-smccc.h>
++#include <pissarro_utos.h>
+ 
+ #if defined(__GNUC__) && \
+ 	defined(__GNUC_MINOR__) && \
+@@ -29,7 +30,9 @@
+ {
+ 	struct arm_smccc_res res;
+ 
+-	arm_smccc_smc(function_id, arg0, arg1, arg2,
++	if (!pissarro_utos_enabled())
++		return -ENODEV;
++	arm_smccc_smc((u32)function_id, arg0, arg1, arg2,
+ 			0, 0, 0, 0, &res);
+ 
+ 	return res.a0;
+--- a/drivers/misc/mediatek/teei/400/tz_driver/include/nt_smc_call.h
++++ b/drivers/misc/mediatek/teei/400/tz_driver/include/nt_smc_call.h
+@@ -135,9 +135,13 @@
+ 
+ static inline void get_t_device_id(uint64_t *p0)
+ {
+-	struct arm_smccc_res res;
+-
+-	arm_smccc_smc(N_GET_T_FP_DEVICE_ID_32, 0, 0, 0,
++	struct arm_smccc_res res;
++
++	if (!pissarro_utos_enabled()) {
++		*p0 = U64_MAX;
++		return;
++	}
++	arm_smccc_smc((u32)N_GET_T_FP_DEVICE_ID_32, 0, 0, 0,
+ 			0, 0, 0, 0, &res);
+ 	*p0 = res.a0;
+ }

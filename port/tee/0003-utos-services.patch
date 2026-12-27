@@ -1,0 +1,1620 @@
+diff --git a/drivers/misc/mediatek/teei/400/teei_fp/fp_func.c b/drivers/misc/mediatek/teei/400/teei_fp/fp_func.c
+--- a/drivers/misc/mediatek/teei/400/teei_fp/fp_func.c
++++ b/drivers/misc/mediatek/teei/400/teei_fp/fp_func.c
+@@ -5,269 +5,137 @@
+  *
+  */
+ 
+-#include <linux/kernel.h>
+-#include <linux/platform_device.h>
+-#include <linux/module.h>
+-#include <linux/types.h>
+-#include <linux/fs.h>
+-#include <linux/errno.h>
+-#include <linux/mm.h>
+-#include <linux/sched.h>
+-#include <linux/init.h>
+-#include <linux/cdev.h>
+-#include <linux/io.h>
+-#include <linux/uaccess.h>
+-#include <asm/cacheflush.h>
++#include <linux/compat.h>
++#include <linux/completion.h>
++#include <linux/jiffies.h>
+ #include <linux/semaphore.h>
+-#include <linux/slab.h>
+-#include <linux/vmalloc.h>
++#include "../tz_vfs/utos_service.h"
+ #include "fp_func.h"
+-#include "../tz_driver/include/teei_fp.h"
+-#include "../tz_driver/include/teei_id.h"
+-#include "../tz_driver/include/nt_smc_call.h"
+-#include "../tz_driver/include/utdriver_macro.h"
+-#include "../tz_driver/include/teei_client_main.h"
+ 
+-#define IMSG_TAG "[teei_fp]"
+-#include <imsg_log.h>
+-
+-struct fp_dev {
+-	struct cdev cdev;
+-	struct semaphore sem;
+-};
++#define FP_MAJOR		254
++#define DEV_NAME		"teei_fp"
+ 
+ static int fp_major = FP_MAJOR;
+-static dev_t devno;
+-
+-static int wait_teei_config_flag = 1;
+-static struct class *driver_class;
+-struct semaphore fp_api_lock;
+-struct fp_dev *fp_devp;
+-struct semaphore daulOS_rd_sem;
+-EXPORT_SYMBOL_GPL(daulOS_rd_sem);
+-struct semaphore daulOS_wr_sem;
+-EXPORT_SYMBOL_GPL(daulOS_wr_sem);
++DEFINE_SEMAPHORE(fp_api_lock, 1);
+ DECLARE_WAIT_QUEUE_HEAD(__fp_open_wq);
+ DECLARE_WAIT_QUEUE_HEAD(__wait_spi_wq);
+ 
+-
+-int fp_open(struct inode *inode, struct file *filp)
++static int fp_open(struct inode *inode, struct file *filp)
+ {
+-	if (wait_teei_config_flag == 1) {
+-		int ret;
+-
+-		IMSG_INFO("[I]%s : Teei_config_flag = %lu\n",
+-					__func__, teei_config_flag);
+-
+-		ret = wait_event_timeout(__fp_open_wq, (teei_config_flag == 1),
+-						msecs_to_jiffies(1000 * 10));
+-		if (ret == 0) {
+-			IMSG_ERROR("[E] Tees's loading is not finished.\n");
+-			return -1;
+-		}
+-		if (ret < 0) {
+-			IMSG_ERROR("[E] Wait_event_timeout error.\n");
+-			return -1;
+-		}
+-
+-		IMSG_INFO("[I]%s : Load tees finished, and wait for %u msecs\n",
+-				__func__, (1000 * 10 - jiffies_to_msecs(ret)));
+-
+-		ret = wait_event_timeout(__wait_spi_wq, (spi_ready_flag == 1),
+-						msecs_to_jiffies(1000 * 10));
+-		if (ret == 0) {
+-			IMSG_ERROR("[E] Spi's loading is not finished.\n");
+-			return -1;
+-		}
+-		if (ret < 0) {
+-			IMSG_ERROR("[E] Wait_event_timeout error.\n");
+-			return -1;
+-		}
+-
+-		IMSG_INFO("[I]%s : Load spi finished, and wait for %u msecs\n",
+-			__func__, (1000 * 10 - jiffies_to_msecs(ret)));
+-
+-		wait_teei_config_flag = 0;
+-	}
++	long ret;
+ 
+-#ifdef FP_DEBUG
+-	IMSG_DEBUG("say hello from fp!\n");
+-#endif
+-	filp->private_data = fp_devp;
++	ret = wait_event_interruptible_timeout(__fp_open_wq,
++		READ_ONCE(teei_config_flag) == 1 || READ_ONCE(soter_error_flag),
++		msecs_to_jiffies(10000));
++	if (ret <= 0)
++		return ret ? ret : -ETIMEDOUT;
++	if (READ_ONCE(soter_error_flag))
++		return -EIO;
+ 
+-	return 0;
+-}
++	ret = wait_event_interruptible_timeout(__wait_spi_wq,
++		READ_ONCE(spi_ready_flag) == 1 || READ_ONCE(soter_error_flag),
++		msecs_to_jiffies(10000));
++	if (ret <= 0)
++		return ret ? ret : -ETIMEDOUT;
++	if (READ_ONCE(soter_error_flag))
++		return -EIO;
+ 
+-int fp_release(struct inode *inode, struct file *filp)
+-{
+-	filp->private_data = NULL;
+-	return 0;
++	return utos_service_open(inode, filp);
+ }
+ 
+ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+-	unsigned int args_len = 0;
+-	unsigned char args[16] = {0};
++	void __user *buf = (void __user *)arg;
++	struct ut_fp_header header;
+ 	int ret = 0;
+ 
+-	down(&fp_api_lock);
++	if (!utos_service_owner(filp))
++		return -EACCES;
++	if (down_interruptible(&fp_api_lock))
++		return -ERESTARTSYS;
++	if (READ_ONCE(soter_error_flag) || !READ_ONCE(teei_capi_ready) ||
++	    READ_ONCE(teei_config_flag) != 1 || READ_ONCE(spi_ready_flag) != 1) {
++		ret = -EIO;
++		goto out;
++	}
++
+ 	switch (cmd) {
+ 	case CMD_FP_MEM_CLEAR:
+-		IMSG_INFO("CMD FP MEM CLEAR.\n");
++		/* The GP buffer is cleared and released on each transfer. */
+ 		break;
+ 	case CMD_FP_CMD:
+-		if (copy_from_user((void *)args, (void *)arg, 16)) {
+-			IMSG_ERROR("copy args from user failed.\n");
+-			up(&fp_api_lock);
+-			return -EFAULT;
+-		}
+-
+-		/* TODO compute args length */
+-		/* [11-15] is the length of data */
+-		args_len = *((unsigned int *)(args + 12));
+-
+-		if (args_len + 16 > MICROTRUST_FP_SIZE) {
+-			IMSG_ERROR("args_len=%d is invalid!.\n", args_len);
+-			up(&fp_api_lock);
+-			return -EFAULT;
++		if (copy_from_user(&header, buf, sizeof(header))) {
++			ret = -EFAULT;
++			break;
+ 		}
+-
+-		teei_cpus_write_lock();
+-
+-		ret  = send_fp_command((void *)arg, args_len + 16);
+-
+-		teei_cpus_write_unlock();
+-
+-		if (ret) {
+-			IMSG_ERROR("transfer data to ta failed.\n");
+-			up(&fp_api_lock);
+-			return -EFAULT;
++		if (header.data_len > MICROTRUST_FP_SIZE - sizeof(header)) {
++			ret = -EINVAL;
++			break;
+ 		}
+-
++		if (send_fp_command(buf, sizeof(header) + header.data_len))
++			ret = -EFAULT;
+ 		break;
+ 	case CMD_FP_LOAD_TEE:
+-#ifdef FP_DEBUG
+-		IMSG_DEBUG("case CMD_FP_LOAD_TEE\n");
+-#endif
+ 		complete(&boot_decryto_lock);
+ 		break;
+ 	case CMD_TEEI_SET_PRI:
+ 		ret = teei_set_switch_pri(arg);
+-		if (ret != 0) {
+-			IMSG_ERROR("Failed to teei_set_switch_pri %d\n", ret);
+-			up(&fp_api_lock);
+-			return ret;
+-		}
+ 		break;
+ 	default:
+-		up(&fp_api_lock);
+-		return -EINVAL;
++		ret = -EINVAL;
+ 	}
++out:
+ 	up(&fp_api_lock);
+-	return 0;
++	return ret;
+ }
+ 
+-static ssize_t fp_read(struct file *filp, char __user *buf,
+-		size_t size, loff_t *ppos)
++#ifdef CONFIG_COMPAT
++static long fp_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+-	int ret = 0;
+-	return ret;
++	/* SET_PRI is a scalar, not a compat pointer. */
++	if (cmd == CMD_FP_CMD)
++		arg = (unsigned long)compat_ptr(arg);
++	return fp_ioctl(filp, cmd, arg);
+ }
++#endif
+ 
+-static ssize_t fp_write(struct file *filp, const char __user *buf,
++static ssize_t fp_read(struct file *filp, char __user *buf,
+ 		size_t size, loff_t *ppos)
+ {
+ 	return 0;
+ }
+ 
+-static loff_t fp_llseek(struct file *filp, loff_t offset, int orig)
++static ssize_t fp_write(struct file *filp, const char __user *buf,
++		size_t size, loff_t *ppos)
+ {
+ 	return 0;
+ }
++
+ static const struct file_operations fp_fops = {
+ 	.owner = THIS_MODULE,
+-	.llseek = fp_llseek,
++	.llseek = noop_llseek,
+ 	.read = fp_read,
+ 	.write = fp_write,
+ 	.unlocked_ioctl = fp_ioctl,
+ #ifdef CONFIG_COMPAT
+-	.compat_ioctl = fp_ioctl,
++	.compat_ioctl = fp_compat_ioctl,
+ #endif
+ 	.open = fp_open,
+-	.release = fp_release,
++	.release = utos_service_release,
+ };
+ 
+-static void fp_setup_cdev(struct fp_dev *dev, int index)
+-{
+-	int err = 0;
+-	int devno = MKDEV(fp_major, index);
+-
+-	cdev_init(&dev->cdev, &fp_fops);
+-	dev->cdev.owner = fp_fops.owner;
+-	err = cdev_add(&dev->cdev, devno, 1);
+-	if (err)
+-		IMSG_ERROR("Error %d adding fp %d.\n", err, index);
+-}
+-
+-int fp_init(void)
++static int __init fp_init(void)
+ {
+-	int result = 0;
+-	struct device *class_dev = NULL;
+-
+-	devno = MKDEV(fp_major, 0);
+-	result = alloc_chrdev_region(&devno, 0, 1, DEV_NAME);
+-	fp_major = MAJOR(devno);
+-	TZ_SEMA_INIT_1(&(fp_api_lock));
+-	if (result < 0)
+-		return result;
+-
+-	driver_class = NULL;
+-	driver_class = class_create(THIS_MODULE, DEV_NAME);
+-	if (IS_ERR(driver_class)) {
+-		result = -ENOMEM;
+-		IMSG_ERROR("class_create failed %d.\n", result);
+-		goto unregister_chrdev_region;
+-	}
+-
+-	class_dev = device_create(driver_class, NULL, devno, NULL, DEV_NAME);
+-	if (!class_dev) {
+-		result = -ENOMEM;
+-		IMSG_ERROR("class_device_create failed %d.\n", result);
+-		goto class_destroy;
+-	}
+-	fp_devp = NULL;
+-	fp_devp = vmalloc(sizeof(struct fp_dev));
+-	if (fp_devp == NULL) {
+-		result = -ENOMEM;
+-		goto class_device_destroy;
+-	}
+-	memset(fp_devp, 0, sizeof(struct fp_dev));
+-	fp_setup_cdev(fp_devp, 0);
+-	TZ_SEMA_INIT_1(&fp_devp->sem);
+-	TZ_SEMA_INIT_0(&daulOS_rd_sem);
+-	TZ_SEMA_INIT_0(&daulOS_wr_sem);
+-
+-	IMSG_DEBUG("[%s][%d]create the teei_fp device node successfully!\n",
+-							__func__, __LINE__);
+-	goto return_fn;
++	static struct cdev fp_cdev;
++	int ret;
+ 
+-class_device_destroy:
+-	device_destroy(driver_class, devno);
+-class_destroy:
+-	class_destroy(driver_class);
+-unregister_chrdev_region:
+-	unregister_chrdev_region(devno, 1);
+-return_fn:
+-	return result;
+-}
++	if (!pissarro_utos_enabled())
++		return 0;
+ 
+-void fp_exit(void)
+-{
+-	device_destroy(driver_class, devno);
+-	class_destroy(driver_class);
+-	cdev_del(&fp_devp->cdev);
+-	vfree(fp_devp);
+-	unregister_chrdev_region(MKDEV(fp_major, 0), 1);
++	ret = utos_service_register(&fp_cdev, DEV_NAME, &fp_fops);
++	if (!ret)
++		fp_major = MAJOR(fp_cdev.dev);
++	return ret;
+ }
+ 
+ MODULE_AUTHOR("Microtrust");
+@@ -276,4 +144,3 @@
+ module_param(fp_major, int, 0444);
+ 
+ module_init(fp_init);
+-module_exit(fp_exit);
+diff --git a/drivers/misc/mediatek/teei/400/teei_fp/fp_func.h b/drivers/misc/mediatek/teei/400/teei_fp/fp_func.h
+--- a/drivers/misc/mediatek/teei/400/teei_fp/fp_func.h
++++ b/drivers/misc/mediatek/teei/400/teei_fp/fp_func.h
+@@ -8,11 +8,17 @@
+ #ifndef TEEI_FUNC_H
+ #define TEEI_FUNC_H
+ 
++#include <linux/wait.h>
+ #include <teei_ioc.h>
++
+ #define MICROTRUST_FP_SIZE	0x100000
+-#define FP_MAJOR		254
+-#define DEV_NAME		"teei_fp"
+ 
++/* The fourth word gives the byte count following the fixed header. */
++struct ut_fp_header {
++	u32 args[3];
++	u32 data_len;
++};
++
+ extern struct semaphore fp_api_lock;
+ extern wait_queue_head_t __fp_open_wq;
+ extern wait_queue_head_t __wait_spi_wq;
+diff --git a/drivers/misc/mediatek/teei/400/teei_fp/teei_fp.h b/drivers/misc/mediatek/teei/400/teei_fp/teei_fp.h
+deleted file mode 100644
+--- a/drivers/misc/mediatek/teei/400/teei_fp/teei_fp.h
++++ /dev/null
+@@ -1,16 +0,0 @@
+-/* SPDX-License-Identifier: GPL-2.0 */
+-/*
+- * Copyright (c) 2015-2019, MICROTRUST Incorporated
+- * All Rights Reserved.
+- *
+- */
+-
+-#ifndef TEEI_FP_H
+-#define TEEI_FP_H
+-
+-#define fp_buffer_size 2048
+-
+-#define ARGS_BLOCK_SIZE 1024
+-
+-int send_fp_command(unsigned long share_memory_size);
+-#endif
+diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_client_transfer_data.c b/drivers/misc/mediatek/teei/400/tz_driver/teei_client_transfer_data.c
+--- a/drivers/misc/mediatek/teei/400/tz_driver/teei_client_transfer_data.c
++++ b/drivers/misc/mediatek/teei/400/tz_driver/teei_client_transfer_data.c
+@@ -10,6 +10,8 @@
+ #include <imsg_log.h>
+ #include <linux/string.h>
+ #include <linux/uaccess.h>
++#include <teei_fp.h>
++#include "../teei_fp/fp_func.h"
+ 
+ int ut_pf_gp_initialize_context(struct TEEC_Context *context)
+ {
+@@ -85,62 +87,62 @@
+ 	return result;
+ }
+ 
+-
+ int ut_pf_gp_transfer_user_data(struct TEEC_Context *context,
+-	struct TEEC_UUID *uuid,
+-	unsigned int command, void *buffer, unsigned long size)
++		struct TEEC_UUID *uuid, unsigned int command,
++		void *buffer, unsigned long size)
+ {
+-	struct TEEC_Session session;
+-	struct TEEC_Operation operation;
+-	struct TEEC_SharedMemory sharedmem;
++	struct TEEC_Session session = {};
++	struct TEEC_Operation operation = {};
++	struct TEEC_SharedMemory sharedmem = {
++		.size = size,
++		.flags = TEEC_MEM_INPUT | TEEC_MEM_OUTPUT,
++	};
++	void __user *user = (void __user *)buffer;
++	struct ut_fp_header *header;
+ 	TEEC_Result result;
+-	uint32_t returnOrigin = 0;
+-
+-	if (NULL == context || NULL == uuid || NULL == buffer || size < 1)
+-		return -1;
++	u32 origin;
+ 
+-	memset(&session, 0, sizeof(session));
+-	result = TEEC_OpenSession(context, &session, uuid, TEEC_LOGIN_PUBLIC,
+-			NULL, NULL, &returnOrigin);
+-	if (result != TEEC_SUCCESS) {
+-		IMSG_ERROR("Failed to open session,err: %x", result);
+-		goto release_1;
+-	}
++	if (!context || !uuid || !user || !size || size > MICROTRUST_FP_SIZE)
++		return TEEC_ERROR_BAD_PARAMETERS;
+ 
+-	sharedmem.size = size;
+-	sharedmem.flags = TEEC_MEM_INPUT | TEEC_MEM_OUTPUT;
+ 	result = TEEC_AllocateSharedMemory(context, &sharedmem);
+-	if (result != TEEC_SUCCESS) {
+-		IMSG_ERROR("Failed to register user %d shared memory,err: %x",
+-		(unsigned int)size, result);
+-		goto release_2;
+-	}
++	if (result != TEEC_SUCCESS)
++		return result;
+ 
+-	if (copy_from_user((void *)sharedmem.buffer, buffer, size)) {
+-		IMSG_ERROR("Failed to copy_from_user!\n");
+-		goto release_3;
++	result = TEEC_ERROR_BAD_PARAMETERS;
++	if (copy_from_user(sharedmem.buffer, user, size))
++		goto release;
++
++	/* Recheck the header in the exact bytes that the TA will consume. */
++	if (uuid == &uuid_fp) {
++		header = sharedmem.buffer;
++		if (size < sizeof(*header) ||
++		    header->data_len != size - sizeof(*header))
++			goto release;
+ 	}
+ 
+-	memset(&operation, 0x00, sizeof(operation));
++	result = TEEC_OpenSession(context, &session, uuid, TEEC_LOGIN_PUBLIC,
++				  NULL, NULL, &origin);
++	if (result != TEEC_SUCCESS)
++		goto release;
++
+ 	operation.paramTypes = TEEC_PARAM_TYPES(TEEC_MEMREF_PARTIAL_INOUT,
+-				TEEC_NONE, TEEC_NONE, TEEC_NONE);
++						TEEC_NONE, TEEC_NONE, TEEC_NONE);
+ 	operation.started = 1;
+ 	operation.params[0].memref.parent = &sharedmem;
+-	operation.params[0].memref.offset = 0;
+-	operation.params[0].memref.size = sharedmem.size;
++	operation.params[0].memref.size = size;
+ 	result = TEEC_InvokeCommand(&session, command, &operation, NULL);
+-	if (result != TEEC_SUCCESS) {
+-		IMSG_ERROR("Failed to invoke command,err: %x", result);
+-		goto release_3;
+-	}
+-
+-	if (copy_to_user(buffer, (void *)sharedmem.buffer, size))
+-		IMSG_ERROR("Failed to copy_to_user!\n");
++	if (result == TEEC_SUCCESS) {
++		size_t len = operation.params[0].memref.size;
+ 
+-release_3:
+-	TEEC_ReleaseSharedMemory(&sharedmem);
+-release_2:
++		if (len > size)
++			result = TEEC_ERROR_SHORT_BUFFER;
++		else if (copy_to_user(user, sharedmem.buffer, len))
++			result = TEEC_ERROR_BAD_PARAMETERS;
++	}
+ 	TEEC_CloseSession(&session);
+-release_1:
++release:
++	memzero_explicit(sharedmem.buffer, size);
++	TEEC_ReleaseSharedMemory(&sharedmem);
+ 	return result;
+ }
+diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c b/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c
+--- a/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c
++++ b/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c
+@@ -4,47 +4,29 @@
+  * All Rights Reserved.
+  *
+  */
+-#include <linux/slab.h>
+-#include "teei_fp.h"
+-#include "teei_client_transfer_data.h"
+-#define IMSG_TAG "[tz_driver]"
+-#include <imsg_log.h>
+-#include <linux/vmalloc.h>
+ 
+-static struct TEEC_Context context;
+-static int context_initialized;
++#include <linux/errno.h>
++#include <teei_client_transfer_data.h>
++#include <teei_fp.h>
++#include "../teei_fp/fp_func.h"
++
+ struct TEEC_UUID uuid_fp = { 0x7778c03f, 0xc30c, 0x4dd0,
+ { 0xa3, 0x19, 0xea, 0x29, 0x64, 0x3d, 0x4d, 0x4b } };
++
+ int send_fp_command(void *buffer, unsigned long size)
+ {
+-	int ret = 0;
++	struct TEEC_Context context;
++	int ret;
+ 
+-	IMSG_INFO("TEEI start %s\n", __func__);
++	if (!buffer || size < sizeof(struct ut_fp_header) ||
++	    size > MICROTRUST_FP_SIZE)
++		return -EINVAL;
+ 
+-	if (buffer == NULL || size < 1)
+-		return -1;
++	ret = ut_pf_gp_initialize_context(&context);
++	if (ret)
++		return ret;
+ 
+-	if (context_initialized == 0) {
+-		memset(&context, 0, sizeof(context));
+-		ret = ut_pf_gp_initialize_context(&context);
+-		if (ret) {
+-			IMSG_ERROR("Failed to initialize fp context ,err: %x",
+-			ret);
+-			goto release_1;
+-		}
+-		context_initialized = 1;
+-	}
+ 	ret = ut_pf_gp_transfer_user_data(&context, &uuid_fp, 1, buffer, size);
+-	if (ret) {
+-		IMSG_ERROR("Failed to transfer data,err: %x", ret);
+-		goto release_2;
+-	}
+-release_2:
+-	if (ret) {
+-		ut_pf_gp_finalize_context(&context);
+-		context_initialized = 0;
+-	}
+-release_1:
+-	IMSG_INFO("TEEI end of %s\n", __func__);
++	ut_pf_gp_finalize_context(&context);
+ 	return ret;
+ }
+diff --git a/drivers/misc/mediatek/teei/400/tz_vfs/fp_vendor.c b/drivers/misc/mediatek/teei/400/tz_vfs/fp_vendor.c
+--- a/drivers/misc/mediatek/teei/400/tz_vfs/fp_vendor.c
++++ b/drivers/misc/mediatek/teei/400/tz_vfs/fp_vendor.c
+@@ -5,61 +5,36 @@
+  *
+  */
+ 
+-#include "fp_vendor.h"
+-#include <linux/types.h>
+-#include "../tz_driver/include/nt_smc_call.h"
+-#include <linux/kernel.h>
+ #include <linux/mutex.h>
+-#include <linux/time.h>
+-#include <linux/rtc.h>
+-
+-#define IMSG_TAG "[tz_driver]"
+-#include <imsg_log.h>
++#include <linux/types.h>
++#include <nt_smc_call.h>
++#include "fp_vendor.h"
+ 
+ #define FPC_VENDOR_ID       0x12
+ #define GOODIX_VENDOR_ID    0x13
+ 
+-int fp_vendor_active;
+-int fp_vendor = FP_VENDOR_INVALID;
+ static DEFINE_MUTEX(fp_vendor_lock);
+ 
+ int get_fp_vendor(void)
+ {
+-	uint64_t fp_vendor_id_64 = 0;
+-	uint32_t *p_temp = NULL;
+-	uint32_t fp_vendor_id_32 = 0;
++	static int vendor = FP_VENDOR_INVALID;
++	int ret;
++	u64 id;
+ 
+ 	mutex_lock(&fp_vendor_lock);
+-
+-	if (fp_vendor_active) {
+-		mutex_unlock(&fp_vendor_lock);
+-		return fp_vendor;
+-	}
+-
+-	get_t_device_id(&fp_vendor_id_64);
+-
+-	p_temp = (uint32_t *)&fp_vendor_id_64;
+-	fp_vendor_id_32 = *p_temp;
+-	fp_vendor_id_32 = (fp_vendor_id_32 >> 8) & 0xff;
+-
+-	IMSG_INFO("%s:%d->0x%x\n", __func__, __LINE__, fp_vendor_id_32);
+-
+-	switch (fp_vendor_id_32) {
+-	case FPC_VENDOR_ID:
+-		fp_vendor = FPC_VENDOR;
+-		break;
+-
+-	case GOODIX_VENDOR_ID:
+-		fp_vendor = GOODIX_VENDOR;
+-		break;
+-
+-	default:
+-		fp_vendor = FP_VENDOR_INVALID;
+-		break;
++	if (vendor == FP_VENDOR_INVALID) {
++		get_t_device_id(&id);
++		switch ((id >> 8) & 0xff) {
++		case FPC_VENDOR_ID:
++			vendor = FPC_VENDOR;
++			break;
++		case GOODIX_VENDOR_ID:
++			vendor = GOODIX_VENDOR;
++			break;
++		}
+ 	}
+-
+-	fp_vendor_active = 1;
++	ret = vendor;
+ 	mutex_unlock(&fp_vendor_lock);
+ 
+-	return fp_vendor;
++	return ret;
+ }
+diff --git a/drivers/misc/mediatek/teei/400/tz_vfs/teei_id.h b/drivers/misc/mediatek/teei/400/tz_vfs/teei_id.h
+deleted file mode 100644
+--- a/drivers/misc/mediatek/teei/400/tz_vfs/teei_id.h
++++ /dev/null
+@@ -1,114 +0,0 @@
+-/* SPDX-License-Identifier: GPL-2.0 */
+-/*
+- * Copyright (c) 2015-2019, MICROTRUST Incorporated
+- * All Rights Reserved.
+- *
+- */
+-
+-#ifndef __VFS_TEEI_ID_H_
+-#define __VFS_TEEI_ID_H_
+-
+-#include <asm/cacheflush.h>
+-
+-#define SMC_ENOMEM          7
+-#define SMC_EOPNOTSUPP      6
+-#define SMC_EINVAL_ADDR     5
+-#define SMC_EINVAL_ARG      4
+-#define SMC_ERROR           3
+-#define SMC_INTERRUPTED     2
+-#define SMC_PENDING         1
+-#define SMC_SUCCESS         0
+-/*extern void __flush_dcache_area(void *addr, size_t len);*/
+-/**
+- * @brief Encoding data type
+- */
+-enum teei_enc_data_type {
+-	TEEI_ENC_INVALID_TYPE = 0,
+-	TEEI_ENC_UINT32,
+-	TEEI_ENC_ARRAY,
+-	TEEI_MEM_REF,
+-	TEEI_SECURE_MEM_REF
+-};
+-/**
+- * @brief Command ID's for global service
+- */
+-enum _global_cmd_id {
+-	TEEI_GLOBAL_CMD_ID_INVALID = 0x0,
+-	TEEI_GLOBAL_CMD_ID_BOOT_ACK,
+-	/* add by lodovico */
+-	TEEI_GLOBAL_CMD_ID_INIT_CONTEXT,
+-	/* add end */
+-	TEEI_GLOBAL_CMD_ID_OPEN_SESSION,
+-	TEEI_GLOBAL_CMD_ID_CLOSE_SESSION,
+-	TEEI_GLOBAL_CMD_ID_RESUME_ASYNC_TASK,
+-	TEEI_GLOBAL_CMD_ID_UNKNOWN         = 0x7FFFFFFE,
+-	TEEI_GLOBAL_CMD_ID_MAX             = 0x7FFFFFFF
+-};
+-
+-/* add by lodovico */
+-/* void printff(); */
+-
+-int service_smc_call(u32 teei_cmd_type, u32 dev_file_id, u32 svc_id,
+-			u32 cmd_id, u32 context, u32 enc_id,
+-			const void *cmd_buf,
+-			size_t cmd_len,
+-			void *resp_buf,
+-			size_t resp_len,
+-			const void *meta_data,
+-			int *ret_resp_len,
+-			void *wq,
+-			void *arg_lock, int *error_code);
+-
+-enum teei_cmd_type {
+-	TEEI_CMD_TYPE_INVALID = 0x0,
+-	TEEI_CMD_TYPE_SOCKET_INIT,
+-	TEEI_CMD_TYPE_INITIALIZE_CONTEXT,
+-	TEEI_CMD_TYPE_FINALIZE_CONTEXT,
+-	TEEI_CMD_TYPE_OPEN_SESSION,
+-	TEEI_CMD_TYPE_CLOSE_SESSION,
+-	TEEI_CMD_TYPE_INVOKE_COMMAND,
+-	TEEI_CMD_TYPE_UNKNOWN         = 0x7FFFFFFE,
+-	TEEI_CMD_TYPE_MAX             = 0x7FFFFFFF
+-};
+-
+-#define ROUND_UP(N, S) ((((N) + (S) - 1) / (S)) * (S))
+-
+-#define Cache_line_size 32
+-#define START_STATUS	(0)
+-
+-extern unsigned long boot_soter_flag;
+-/****************************************************************
+- * @brief:
+- *     Flush_Dcache_By_Area
+- * @param:
+- *     start - mva start
+- *     end   - mva end
+- * @return:
+- * ***************************************************************/
+-static inline void Flush_Dcache_By_Area(unsigned long start, unsigned long end)
+-{
+-	if (boot_soter_flag == START_STATUS) {
+-#ifdef CONFIG_ARM64
+-		__flush_dcache_area((void *)start, (end - start));
+-#else
+-		__cpuc_flush_dcache_area((void *)start, (end - start));
+-#endif
+-	}
+-
+-}
+-/******************************************************************
+- * @brief:
+- *     Invalidate_Dcache_By_Area
+- * @param:
+- *     start - mva start
+- *     end   - mva end
+- * @return:
+- * *****************************************************************/
+-static inline void Invalidate_Dcache_By_Area(unsigned long start,
+-							unsigned long end)
+-{
+-
+-}
+-
+-/* add end */
+-#endif /* __OPEN_OTZ_ID_H_ */
+diff --git a/drivers/misc/mediatek/teei/400/tz_vfs/utos_service.h b/drivers/misc/mediatek/teei/400/tz_vfs/utos_service.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/misc/mediatek/teei/400/tz_vfs/utos_service.h
+@@ -0,0 +1,77 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef UTOS_SERVICE_H
++#define UTOS_SERVICE_H
++
++#include <linux/cdev.h>
++#include <linux/cred.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/ioctl.h>
++#include <linux/kdev_t.h>
++#include <linux/module.h>
++#include <linux/pid.h>
++#include <linux/sched/signal.h>
++#include <linux/uaccess.h>
++#include <pissarro_utos.h>
++#include <teei_client_main.h>
++
++/* The HAL may dispatch on different binder threads, not another process. */
++static inline int utos_service_open(struct inode *inode, struct file *file)
++{
++	file->private_data = get_pid(task_tgid(current));
++	return 0;
++}
++
++static inline bool utos_service_owner(struct file *file)
++{
++	return file->private_data == task_tgid(current) &&
++	       uid_eq(file->f_cred->euid, current_euid());
++}
++
++static inline int utos_service_release(struct inode *inode, struct file *file)
++{
++	put_pid(file->private_data);
++	return 0;
++}
++
++/* Built-in drivers: publish the node only after its cdev is live. */
++static int __init utos_service_register(struct cdev *cdev, const char *name,
++				       const struct file_operations *ops)
++{
++	struct class *cls;
++	struct device *dev;
++	dev_t devno;
++	int ret;
++
++	ret = alloc_chrdev_region(&devno, 0, 1, name);
++	if (ret)
++		return ret;
++
++	cls = class_create(name);
++	if (IS_ERR(cls)) {
++		ret = PTR_ERR(cls);
++		goto unregister;
++	}
++
++	cdev_init(cdev, ops);
++	cdev->owner = THIS_MODULE;
++	ret = cdev_add(cdev, devno, 1);
++	if (ret)
++		goto destroy_class;
++
++	dev = device_create(cls, NULL, devno, NULL, "%s", name);
++	if (!IS_ERR(dev))
++		return 0;
++
++	ret = PTR_ERR(dev);
++	cdev_del(cdev);
++destroy_class:
++	class_destroy(cls);
++unregister:
++	unregister_chrdev_region(devno, 1);
++	return ret;
++}
++
++#endif /* UTOS_SERVICE_H */
+diff --git a/drivers/misc/mediatek/teei/400/tz_vfs/vfsFun.c b/drivers/misc/mediatek/teei/400/tz_vfs/vfsFun.c
+--- a/drivers/misc/mediatek/teei/400/tz_vfs/vfsFun.c
++++ b/drivers/misc/mediatek/teei/400/tz_vfs/vfsFun.c
+@@ -5,336 +5,243 @@
+  *
+  */
+ 
+-#include <linux/kernel.h>
+-#include <linux/platform_device.h>
+-#include <linux/module.h>
+-#include <linux/types.h>
+-#include <linux/fs.h>
+-#include <linux/errno.h>
+-#include <linux/mm.h>
+-#include <linux/sched.h>
+-#include <linux/init.h>
+-#include <linux/cdev.h>
+-#include <linux/io.h>
+-#include <linux/uaccess.h>
+-#include <linux/semaphore.h>
+-#include <linux/slab.h>
+-#include <linux/vmalloc.h>
+-#include <linux/sched/types.h>
+-#include <teei_ioc.h>
++#include <linux/completion.h>
++#include <linux/mutex.h>
++#include <linux/string.h>
++#include "utos_service.h"
++#include <backward_driver.h>
++#include <teei_fp.h>
++#include <teei_id.h>
++#include <utdriver_macro.h>
+ #include "TEEI.h"
+-#include "teei_id.h"
+ #include "fp_vendor.h"
+-#include <linux/uaccess.h>
+-#include "VFS.h"
+-#include "../tz_driver/include/backward_driver.h"
+-#include "../tz_driver/include/teei_client_main.h"
+-#include "../common/include/tee_client_api.h"
+-#include "../tz_driver/include/teei_fp.h"
+ 
+-#define IMSG_TAG "[tz_vfs]"
+-#include <imsg_log.h>
+-
+-#define VFS_SIZE	0x80000
+-#define MEM_CLEAR       0x1
+ #define VFS_MAJOR       253
+-
+ #define GET_FP_VENDOR_CMD _IOWR(TEEI_CONFIG_IOC_MAGIC, 0x80, int)
+ 
+-int enter_tui_flag = 1;
+-
+ static int vfs_major = VFS_MAJOR;
+-static struct class *driver_class;
+-static dev_t devno;
+ 
+-struct vfs_dev {
+-	struct cdev cdev;
+-	struct semaphore sem;
+-};
+-
+-#ifdef VFS_RDWR_SEM
+-struct semaphore VFS_rd_sem;
+-struct semaphore VFS_wr_sem;
+-#else
+-DECLARE_COMPLETION(VFS_rd_comp);
+-DECLARE_COMPLETION(VFS_wr_comp);
+-#endif
+-
+-struct vfs_dev *vfs_devp;
+-
+-int wait_for_vfs_done(void)
+-{
+-#ifdef VFS_RDWR_SEM
+-	down(&VFS_wr_sem);
+-#else
+-	wait_for_completion(&VFS_wr_comp);
+-#endif
+-	return 0;
+-}
++/*
++ * The backward driver lends one buffer from notify through wait. Only the
++ * file that consumed the request can submit its reply. Neither file open
++ * nor a daemon read may wait on CAPI: this channel loads the boot image.
++ */
++static DEFINE_MUTEX(vfs_lock);
++static DECLARE_COMPLETION(request_ready);
++static DECLARE_COMPLETION(reply_ready);
++static struct file *reader;
++static void *request;
++static size_t request_size;
++static bool boot_request;
++static int reply_status;
+ 
+ int notify_vfs_handle(void)
+ {
+-#ifdef VFS_RDWR_SEM
+-	up(&VFS_rd_sem);
+-#else
+-	complete(&VFS_rd_comp);
+-#endif
+-	return 0;
+-}
++	struct TEEI_vfs_command *cmd;
++	int len, ret = 0;
+ 
++	mutex_lock(&vfs_lock);
++	if (request) {
++		ret = -EBUSY;
++		goto out;
++	}
+ 
+-static int tz_vfs_open(struct inode *inode, struct file *filp)
+-{
+-	struct sched_param param = {.sched_priority = 52 };
++	cmd = (void *)READ_ONCE(daulOS_VFS_share_mem);
++	if (!cmd || READ_ONCE(soter_error_flag)) {
++		ret = -EIO;
++		goto out;
++	}
+ 
+-	if (vfs_devp == NULL)
+-		return -EINVAL;
++	boot_request = READ_ONCE(boot_soter_flag) == START_STATUS &&
++		       (unsigned long)cmd == READ_ONCE(boot_vfs_addr);
++	if (boot_request) {
++		/* Boot image requests use the original opaque mailbox. */
++		request_size = VFS_SIZE;
++	} else {
++		if (cmd != READ_ONCE(vfs_handler.param_buf) ||
++		    READ_ONCE(vfs_handler.size) != VFS_SIZE) {
++			ret = -EINVAL;
++			goto out;
++		}
++		len = READ_ONCE(cmd->cmd_size);
++		if (len < (int)offsetof(struct TEEI_vfs_command, args) ||
++		    len > VFS_SIZE) {
++			ret = -EPROTO;
++			goto out;
++		}
++		request_size = len;
++	}
+ 
+-	if (filp == NULL)
+-		return -EINVAL;
++	request = cmd;
++	complete(&request_ready);
++out:
++	mutex_unlock(&vfs_lock);
++	return ret;
++}
+ 
+-	if (strcmp("teei_daemon", current->comm) != 0)
+-		return -EINVAL;
++int wait_for_vfs_done(void)
++{
++	int ret;
+ 
+-	filp->private_data = vfs_devp;
++	ret = wait_for_completion_timeout(&reply_ready, 60 * HZ);
++	mutex_lock(&vfs_lock);
++	if (!ret)
++		WRITE_ONCE(soter_error_flag, 1);
++	reader = NULL;
++	ret = ret ? reply_status : -ETIMEDOUT;
++	request = NULL;
++	mutex_unlock(&vfs_lock);
++	return ret;
++}
+ 
+-	sched_setscheduler_nocheck(current, SCHED_FIFO, &param);
++static int tz_vfs_open(struct inode *inode, struct file *filp)
++{
++	/* In addition to the device permissions and Android SELinux policy. */
++	if (strcmp("teei_daemon", current->comm))
++		return -EACCES;
++	return utos_service_open(inode, filp);
++}
+ 
+-	return 0;
++static void finish_reply(int status)
++{
++	reader = NULL;
++	reply_status = status;
++	complete(&reply_ready);
+ }
+ 
+ static int tz_vfs_release(struct inode *inode, struct file *filp)
+ {
+-	filp->private_data = NULL;
+-	return 0;
++	mutex_lock(&vfs_lock);
++	if (reader == filp)
++		finish_reply(-EPIPE);
++	mutex_unlock(&vfs_lock);
++	return utos_service_release(inode, filp);
+ }
+ 
+-static long tz_vfs_ioctl(struct file *filp,
+-			unsigned int cmd, unsigned long arg)
++static long tz_vfs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+-	int ret = 0;
+-	int fp_vendor;
++	void __user *out = (void __user *)arg;
++	int vendor;
+ 
++	if (!utos_service_owner(filp))
++		return -EACCES;
+ 	switch (cmd) {
+ 	case GET_FP_VENDOR_CMD:
+-		fp_vendor = get_fp_vendor();
+-		ret = copy_to_user((void *)arg, &fp_vendor, sizeof(int));
+-		break;
++		if (READ_ONCE(soter_error_flag))
++			return -EIO;
++		if (!READ_ONCE(teei_capi_ready))
++			return -EAGAIN;
++		vendor = get_fp_vendor();
++		return copy_to_user(out, &vendor, sizeof(vendor)) ? -EFAULT : 0;
+ 	case TEEI_VFS_GET_FP_UUID:
+-		ret = copy_to_user((void *)arg, &uuid_fp,
+-					sizeof(struct TEEC_UUID));
+-		break;
++		return copy_to_user(out, &uuid_fp, sizeof(uuid_fp)) ? -EFAULT : 0;
+ 	default:
+ 		return -EINVAL;
+ 	}
+-
+-	return ret;
+ }
+ 
+ static ssize_t tz_vfs_read(struct file *filp, char __user *buf,
+-			size_t size, loff_t *ppos)
++			   size_t size, loff_t *ppos)
+ {
+-	struct TEEI_vfs_command *vfs_p = NULL;
+-	int length = 0;
+-	int ret = 0;
+-
+-	if (buf == NULL)
+-		return -EINVAL;
++	int ret;
+ 
+-	if ((size < 0) || (size > VFS_SIZE))
++	if (!utos_service_owner(filp))
++		return -EACCES;
++	if (!size || size > VFS_SIZE)
+ 		return -EINVAL;
+-
+-	/*IMSG_DEBUG("read begin cpu[%d]\n",cpu_id);*/
+-#ifdef VFS_RDWR_SEM
+-	down_interruptible(&VFS_rd_sem);
+-#else
+-	ret = wait_for_completion_interruptible(&VFS_rd_comp);
+-
+-	if (ret == -ERESTARTSYS) {
+-		IMSG_ERROR("[%s][%d] wait_for_completion was interrupt\n",
+-				__func__, __LINE__);
++	ret = wait_for_completion_interruptible(&request_ready);
++	if (ret)
+ 		return ret;
+-	}
+-#endif
+ 
+-	if (daulOS_VFS_share_mem == NULL)
+-		return -EINVAL;
+-
+-	vfs_p = (struct TEEI_vfs_command *)daulOS_VFS_share_mem;
+-
+-	if (vfs_p->cmd_size > size)
+-		length = size;
+-	else
+-		length = vfs_p->cmd_size;
+-
+-	length = size;
+-
+-	if (copy_to_user(buf, (void *)vfs_p, length))
+-		ret = -EFAULT;
++	mutex_lock(&vfs_lock);
++	if (READ_ONCE(soter_error_flag)) {
++		finish_reply(-EIO);
++		mutex_unlock(&vfs_lock);
++		return -EIO;
++	}
++	/* Keep Rely's fixed read count without exposing a previous reply. */
++	if (!boot_request && size < request_size)
++		ret = -EMSGSIZE;
+ 	else
+-		ret = length;
++		ret = copy_struct_to_user(buf, size, request, request_size, NULL);
++	if (ret)
++		complete(&request_ready);
++	else {
++		reader = filp;
++		ret = size;
++	}
++	mutex_unlock(&vfs_lock);
+ 	return ret;
+ }
+ 
+ static ssize_t tz_vfs_write(struct file *filp, const char __user *buf,
+-			size_t size, loff_t *ppos)
++			    size_t size, loff_t *ppos)
+ {
+-	if (buf == NULL)
+-		return -EINVAL;
+-
+-	if (daulOS_VFS_share_mem == NULL)
+-		return -EINVAL;
++	int ret = 0;
+ 
+-	if ((size < 0) || (size > VFS_SIZE))
++	if (!utos_service_owner(filp))
++		return -EACCES;
++	if (!size || size > VFS_SIZE)
+ 		return -EINVAL;
+ 
+-	/*IMSG_DEBUG("write begin cpu_id[%d]\n",cpu_id);*/
+-	if (copy_from_user((void *)daulOS_VFS_share_mem, buf, size))
+-		return -EFAULT;
+-
+-	Flush_Dcache_By_Area((unsigned long)daulOS_VFS_share_mem,
+-				(unsigned long)daulOS_VFS_share_mem + size);
+-
+-#ifdef VFS_RDWR_SEM
+-	up(&VFS_wr_sem);
+-#else
+-	complete(&VFS_wr_comp);
+-#endif
+-	return 0;
++	mutex_lock(&vfs_lock);
++	if (reader != filp) {
++		ret = -EPERM;
++		goto out;
++	}
++	if (READ_ONCE(soter_error_flag)) {
++		ret = -EIO;
++		finish_reply(ret);
++		goto out;
++	}
++	if (!boot_request && size < sizeof(int)) {
++		ret = -EINVAL;
++		goto out;
++	}
++	if (copy_from_user(request, buf, size)) {
++		memzero_explicit(request, size);
++		ret = -EFAULT;
++		goto out;
++	}
++	Flush_Dcache_By_Area((unsigned long)request,
++			     (unsigned long)request + size);
++	/* The vendor write ABI returns zero for an acknowledged reply. */
++	finish_reply(0);
++out:
++	mutex_unlock(&vfs_lock);
++	return ret;
+ }
+ 
+ static loff_t tz_vfs_llseek(struct file *filp, loff_t offset, int orig)
+ {
+-	loff_t ret = 0;
+-
+-	switch (orig) {
+-	case 0:
+-		if (offset < 0) {
+-			ret = -EINVAL;
+-			break;
+-		}
+-
+-		if ((unsigned int)offset > VFS_SIZE) {
+-			ret = -EINVAL;
+-			break;
+-		}
+-
+-		filp->f_pos = (unsigned int)offset;
+-		ret = filp->f_pos;
+-		break;
+-
+-	case 1:
+-		if ((filp->f_pos + offset) > VFS_SIZE) {
+-			ret = -EINVAL;
+-			break;
+-		}
+-
+-		if ((filp->f_pos + offset) < 0) {
+-			ret = -EINVAL;
+-			break;
+-		}
+-
+-		filp->f_pos += offset;
+-		ret = filp->f_pos;
+-		break;
+-
+-	default:
+-		ret = -EINVAL;
+-		break;
+-	}
+-
+-	return ret;
++	return no_seek_end_llseek_size(filp, offset, orig, VFS_SIZE);
+ }
+ 
+ static const struct file_operations vfs_fops = {
+-	.owner =		THIS_MODULE,
+-	.llseek =		tz_vfs_llseek,
+-	.read =			tz_vfs_read,
+-	.write =		tz_vfs_write,
++	.owner = THIS_MODULE,
++	.llseek = tz_vfs_llseek,
++	.read = tz_vfs_read,
++	.write = tz_vfs_write,
+ 	.unlocked_ioctl = tz_vfs_ioctl,
+ #ifdef CONFIG_COMPAT
+-	.compat_ioctl   = tz_vfs_ioctl,
++	.compat_ioctl = compat_ptr_ioctl,
+ #endif
+-	.open =			tz_vfs_open,
+-	.release =		tz_vfs_release,
++	.open = tz_vfs_open,
++	.release = tz_vfs_release,
+ };
+ 
+-static void vfs_setup_cdev(struct vfs_dev *dev, int index)
+-{
+-	int err = 0;
+-	int devno = MKDEV(vfs_major, index);
+-
+-	cdev_init(&dev->cdev, &vfs_fops);
+-	dev->cdev.owner = vfs_fops.owner;
+-	err = cdev_add(&dev->cdev, devno, 1);
+-
+-	if (err)
+-		IMSG_ERROR("Error %d adding socket %d.\n", err, index);
+-}
+-
+-static int vfs_init(void)
++static int __init vfs_init(void)
+ {
+-	int result = 0;
+-	struct device *class_dev = NULL;
+-
+-	devno = MKDEV(vfs_major, 0);
+-
+-	result = alloc_chrdev_region(&devno, 0, 1, "tz_vfs");
+-	vfs_major = MAJOR(devno);
+-
+-	if (result < 0)
+-		return result;
+-
+-	driver_class = class_create(THIS_MODULE, "tz_vfs");
+-
+-	if (IS_ERR(driver_class)) {
+-		result = -ENOMEM;
+-		IMSG_ERROR("class_create failed %d.\n", result);
+-		goto unregister_chrdev_region;
+-	}
+-
+-	class_dev = device_create(driver_class, NULL, devno, NULL, "tz_vfs");
+-
+-	if (!class_dev) {
+-		result = -ENOMEM;
+-		IMSG_ERROR("class_device_create failed %d.\n", result);
+-		goto class_destroy;
+-	}
+-
+-	vfs_devp = vmalloc(sizeof(struct vfs_dev));
+-
+-	if (vfs_devp == NULL) {
+-		result = -ENOMEM;
+-		goto class_device_destroy;
+-	}
+-
+-	memset(vfs_devp, 0, sizeof(struct vfs_dev));
+-	vfs_setup_cdev(vfs_devp, 0);
+-	TZ_SEMA_INIT_1(&vfs_devp->sem);
+-
+-#ifdef VFS_RDWR_SEM
+-	TZ_SEMA_INIT_0(&VFS_rd_sem);
+-	TZ_SEMA_INIT_0(&VFS_wr_sem);
+-#endif
+-	goto return_fn;
++	static struct cdev vfs_cdev;
++	int ret;
+ 
+-class_device_destroy:
+-	device_destroy(driver_class, devno);
+-class_destroy:
+-	class_destroy(driver_class);
+-unregister_chrdev_region:
+-	unregister_chrdev_region(devno, 1);
+-return_fn:
+-	return result;
+-}
++	if (!pissarro_utos_enabled())
++		return 0;
+ 
+-static void vfs_exit(void)
+-{
+-	device_destroy(driver_class, devno);
+-	class_destroy(driver_class);
+-	cdev_del(&vfs_devp->cdev);
+-	vfree(vfs_devp);
+-	unregister_chrdev_region(MKDEV(vfs_major, 0), 1);
++	ret = utos_service_register(&vfs_cdev, "tz_vfs", &vfs_fops);
++	if (!ret)
++		vfs_major = MAJOR(vfs_cdev.dev);
++	return ret;
+ }
+ 
+ MODULE_AUTHOR("MicroTrust");
+@@ -343,4 +247,3 @@
+ module_param(vfs_major, int, 0444);
+ 
+ module_init(vfs_init);
+-module_exit(vfs_exit);
+diff --git a/drivers/misc/mediatek/teei/400/ut_keymaster/ut_keymaster.c b/drivers/misc/mediatek/teei/400/ut_keymaster/ut_keymaster.c
+--- a/drivers/misc/mediatek/teei/400/ut_keymaster/ut_keymaster.c
++++ b/drivers/misc/mediatek/teei/400/ut_keymaster/ut_keymaster.c
+@@ -5,202 +5,90 @@
+  *
+  */
+ 
+-#include <linux/kernel.h>
+-#include <linux/platform_device.h>
+-#include <linux/module.h>
+-#include <linux/types.h>
+-#include <linux/fs.h>
+-#include <linux/errno.h>
+-#include <linux/mm.h>
+-#include <linux/sched.h>
+-#include <linux/init.h>
+-#include <linux/cdev.h>
+-#include <linux/io.h>
+-#include <linux/uaccess.h>
+-#include <asm/cacheflush.h>
++#include <linux/completion.h>
+ #include <linux/semaphore.h>
+-#include <linux/slab.h>
+-#include <linux/vmalloc.h>
+-#include <teei_ioc.h>
+-#include <utdriver_macro.h>
+-#include "../tz_driver/include/teei_id.h"
+-#include "../tz_driver/include/nt_smc_call.h"
+-#include "../tz_driver/include/teei_keymaster.h"
+-#include "../tz_driver/include/teei_client_main.h"
+-
+-#define IMSG_TAG "[ut_km]"
+-#include <imsg_log.h>
++#include <teei_keymaster.h>
++#include "../tz_vfs/utos_service.h"
+ 
+-#define KEYMASTER_DRIVER_ID		101
+-#define KEYMASTER_MAJOR			254
+ #define KEYMASTER_SIZE			(128 * 1024)
+ #define DEV_NAME			"ut_keymaster"
+ 
+-static int keymaster_major = KEYMASTER_MAJOR;
+-static struct class *driver_class;
+-static dev_t devno;
+-struct semaphore keymaster_api_lock;
+-
+-struct keymaster_dev {
+-	struct cdev cdev;
+-	struct semaphore sem;
+-};
+-struct keymaster_dev *keymaster_devp;
++/* Released once by init_teei_framework, before it waits for NOTIFY_UTD. */
++DEFINE_SEMAPHORE(keymaster_api_lock, 0);
+ 
+-int keymaster_open(struct inode *inode, struct file *filp)
++static long keymaster_ioctl(struct file *filp,
++			    unsigned int cmd, unsigned long arg)
+ {
+-
+-	IMSG_DEBUG("!!!!!microtrust kernel open keymaster dev operation!!!\n");
++	int ret = 0;
+ 
+-	if (keymaster_devp != NULL)
+-		filp->private_data = keymaster_devp;
+-	else {
+-		IMSG_ERROR("microtrust keymaster_devp is NULL\n");
++	if (!utos_service_owner(filp))
++		return -EACCES;
++	if (cmd != CMD_KM_MEM_CLEAR && cmd != CMD_KM_MEM_SEND &&
++	    cmd != CMD_KM_NOTIFY_UTD)
+ 		return -EINVAL;
+-	}
+-	return 0;
+-}
+-
+-int keymaster_release(struct inode *inode, struct file *filp)
+-{
+-	filp->private_data = NULL;
+-	return 0;
+-}
+-static long keymaster_ioctl(struct file *filp,
+-				unsigned int cmd, unsigned long arg)
+-{
++	ret = utos_wait_capi();
++	if (ret)
++		return ret;
++	if (down_interruptible(&keymaster_api_lock))
++		return -ERESTARTSYS;
+ 
+-	down(&keymaster_api_lock);
++	if (READ_ONCE(soter_error_flag) || !READ_ONCE(teei_capi_ready)) {
++		ret = -EIO;
++		goto out;
++	}
+ 
+ 	switch (cmd) {
+-
+ 	case CMD_KM_MEM_CLEAR:
+-		IMSG_DEBUG("microtrust keymaster mem clear.\n");
++		/* The GP buffer is cleared and released on each transfer. */
+ 		break;
+ 	case CMD_KM_MEM_SEND:
+-		if (send_keymaster_command((void *)arg,
+-		KEYMASTER_SIZE)) {
+-			IMSG_ERROR("keymaster transfer_data failed.\n");
+-			up(&keymaster_api_lock);
+-			return -EFAULT;
+-		}
++		if (send_keymaster_command((void __user *)arg, KEYMASTER_SIZE))
++			ret = -EFAULT;
+ 		break;
+ 	case CMD_KM_NOTIFY_UTD:
+ 		complete(&boot_decryto_lock);
+ 		break;
+-
+-	default:
+-		up(&keymaster_api_lock);
+-		return -EINVAL;
+ 	}
+-
++out:
+ 	up(&keymaster_api_lock);
+-	return 0;
+-}
+-static ssize_t keymaster_read(struct file *filp, char __user *buf,
+-		size_t size, loff_t *ppos)
+-{
+-	int ret = 0;
+ 	return ret;
+ }
+ 
+-static ssize_t keymaster_write(struct file *filp, const char __user *buf,
++static ssize_t keymaster_read(struct file *filp, char __user *buf,
+ 		size_t size, loff_t *ppos)
+ {
+ 	return 0;
+ }
+ 
+-static loff_t keymaster_llseek(struct file *filp, loff_t offset, int orig)
++static ssize_t keymaster_write(struct file *filp, const char __user *buf,
++		size_t size, loff_t *ppos)
+ {
+ 	return 0;
+ }
+ 
+-
+ static const struct file_operations keymaster_fops = {
+ 	.owner = THIS_MODULE,
+-	.llseek = keymaster_llseek,
++	.llseek = noop_llseek,
+ 	.read = keymaster_read,
+ 	.write = keymaster_write,
+ 	.unlocked_ioctl = keymaster_ioctl,
+ #ifdef CONFIG_COMPAT
+-	.compat_ioctl = keymaster_ioctl,
++	.compat_ioctl = compat_ptr_ioctl,
+ #endif
+-	.open = keymaster_open,
+-	.release = keymaster_release,
++	.open = utos_service_open,
++	.release = utos_service_release,
+ };
+ 
+-static void keymaster_setup_cdev(struct keymaster_dev *dev, int index)
+-{
+-	int err = 0;
+-	int devno = MKDEV(keymaster_major, index);
+-
+-	cdev_init(&dev->cdev, &keymaster_fops);
+-	dev->cdev.owner = keymaster_fops.owner;
+-	err = cdev_add(&dev->cdev, devno, 1);
+-	if (err)
+-		IMSG_ERROR("Error %d adding keymaster %d.\n", err, index);
+-}
+-
+-int keymaster_init(void)
++static int __init keymaster_init(void)
+ {
+-	int result = 0;
+-	struct device *class_dev = NULL;
+-
+-	devno = MKDEV(keymaster_major, 0);
+-	result = alloc_chrdev_region(&devno, 0, 1, DEV_NAME);
+-	keymaster_major = MAJOR(devno);
+-	TZ_SEMA_INIT_0(&(keymaster_api_lock));
+-	if (result < 0)
+-		return result;
+-
+-	driver_class = NULL;
+-	driver_class = class_create(THIS_MODULE, DEV_NAME);
+-	if (IS_ERR(driver_class)) {
+-		result = -ENOMEM;
+-		IMSG_ERROR("ut_keymaster class_create failed %d.\n", result);
+-		goto unregister_chrdev_region;
+-	}
+-
+-	class_dev = device_create(driver_class, NULL, devno, NULL, DEV_NAME);
+-	if (!class_dev) {
+-		result = -ENOMEM;
+-		IMSG_ERROR("keymaster device_create failed %d.\n", result);
+-		goto class_destroy;
+-	}
+-	keymaster_devp = NULL;
+-	keymaster_devp = vmalloc(sizeof(struct keymaster_dev));
+-	if (keymaster_devp == NULL) {
+-		result = -ENOMEM;
+-		goto class_device_destroy;
+-	}
+-	memset(keymaster_devp, 0, sizeof(struct keymaster_dev));
+-	keymaster_setup_cdev(keymaster_devp, 0);
+-	TZ_SEMA_INIT_1(&keymaster_devp->sem);
+-
+-	IMSG_DEBUG("[%s][%d]create ut_keymaster device node successfully!\n",
+-			__func__, __LINE__);
+-	goto return_fn;
++	static struct cdev keymaster_cdev;
+ 
+-class_device_destroy:
+-	device_destroy(driver_class, devno);
+-class_destroy:
+-	class_destroy(driver_class);
+-unregister_chrdev_region:
+-	unregister_chrdev_region(devno, 1);
+-return_fn:
+-	return result;
+-}
++	if (!pissarro_utos_enabled())
++		return 0;
+ 
+-void keymaster_exit(void)
+-{
+-	device_destroy(driver_class, devno);
+-	class_destroy(driver_class);
+-	cdev_del(&keymaster_devp->cdev);
+-	vfree(keymaster_devp);
+-	unregister_chrdev_region(MKDEV(keymaster_major, 0), 1);
++	return utos_service_register(&keymaster_cdev, DEV_NAME, &keymaster_fops);
+ }
+ 
+ MODULE_AUTHOR("Microtrust");
+ MODULE_LICENSE("Dual BSD/GPL");
+ module_init(keymaster_init);
+-module_exit(keymaster_exit);

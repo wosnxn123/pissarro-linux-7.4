@@ -23,9 +23,15 @@ mkdir -p "work/linux/$kbase"
 cp -a "work/sources/bifrost/$kbase/." "work/linux/$kbase/"
 cp -a work/sources/bifrost/include "work/linux/$kbase/"
 
+# Only uTOS 400 is selected by the shipping 4.14 kernel. Use its private
+# GP protocol and names without replacing the upstream Linux TEE subsystem.
+utos=drivers/misc/mediatek/teei/400
+mkdir -p "work/linux/$utos"
+cp -a "work/sources/rely/$utos/." "work/linux/$utos/"
+
 # Never use a board DTS or the complete series from another handset.
 shopt -s nullglob
-for component in mt6877 android touch display gpu usb nfc haptic; do
+for component in mt6877 android touch display gpu usb nfc haptic tee; do
     dir="$PWD/port/$component"
     if [[ -e $dir/series ]]; then
         while read -r source number filter; do

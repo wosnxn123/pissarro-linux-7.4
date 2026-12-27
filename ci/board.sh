@@ -205,6 +205,12 @@ THERMISTORS
     expect x /reserved-memory/zmc-default size '0 35000000'
     expect x /reserved-memory/zmc-default reusable ''
     expect x /reserved-memory/soter-shared-mem size '0 c00000'
+    expect s /reserved-memory/soter-shared-mem compatible microtrust,shared_mem
+    expect x /reserved-memory/soter-shared-mem alignment '0 1000000'
+    expect x /reserved-memory/soter-shared-mem alloc-ranges '0 40000000 0 50000000'
+    expect x /reserved-memory/soter-shared-mem no-map ''
+    expect s /utos compatible microtrust,utos
+    expect i /utos interrupts '0 117 1 0 118 1'
     expect x /reserved-memory/reserve-memory-mcupm_share size '0 610000'
     expect x /reserved-memory/reserve-memory-sspm_share size '0 510000'
     expect x /reserved-memory/reserve-memory-scp_share size '0 320000'

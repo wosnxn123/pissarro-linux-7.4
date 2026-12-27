@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Deliberately bypass the Android 4.14 subdirectory Makefiles, their -fno-pic,
+# debug and test drivers. Keep the vendor's private tee.h off the global path.
+ccflags-y += -I$(src)/common/include -I$(src)/tz_driver/include -I$(src)/public -I$(src)/tz_dcih
+ccflags-y += -DUT_DMA_ZONE -DMTK_PLATFORM=6853
+
+obj-y += pissarro_utos.o utos_queue.o utos_loader.o utos_rpmb.o
+obj-y += tee/tee_core.o tee/tee_shm.o tee/tee_shm_pool.o tee/tee_client_api.o
+obj-y += tee/soter/core.o tee/soter/call.o
+obj-y += tz_driver/teei_client_transfer_data.o tz_driver/teei_fp.o tz_driver/teei_keymaster.o
+obj-y += tz_vfs/vfsFun.o tz_vfs/fp_vendor.o teei_fp/fp_func.o ut_keymaster/ut_keymaster.o

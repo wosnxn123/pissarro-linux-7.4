@@ -28,6 +28,8 @@ for program in init storage schedtune network uidstats blkio ram; do
 done
 rely_gpu=work/sources/rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-r32p1/drivers/gpu/arm/midgard
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -static \
+        -isystem work/linux/drivers/misc/mediatek/teei/400/common/include ci/utos.c -o "work/utos-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -Iport/android/linux/include/uapi \
         ci/memory.c -o "work/memory-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -Iport/usb/linux/include/uapi \
@@ -60,6 +62,8 @@ file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
 file /mtp32 work/mtp-arm-linux-gnueabihf 755 0 0
 file /mali64 work/mali-aarch64-linux-gnu 755 0 0
 file /mali32 work/mali-arm-linux-gnueabihf 755 0 0
+file /utos64 work/utos-aarch64-linux-gnu 755 0 0
+file /utos32 work/utos-arm-linux-gnueabihf 755 0 0
 file /init work/init 755 0 0
 file /memory64 work/memory-aarch64-linux-gnu 755 0 0
 file /memory32 work/memory-arm-linux-gnueabihf 755 0 0
@@ -86,7 +90,11 @@ for kernel in dist/Image-lk.gz work/aligned; do
     log="work/logs/boot-${kernel##*/}.log"
     # Test an LK alarm boot from UFS and a tag truncated after its header.
     tag=(04000000 01000000)
-    if [[ $kernel == work/aligned ]]; then tag+=(07000000 02000000); fi
+    tee_arg=''
+    if [[ $kernel == work/aligned ]]; then
+        tag+=(07000000 02000000)
+        tee_arg=androidboot.tee_type=2
+    fi
     fdtput -p -t x work/smoke.dtb /chosen atag,boot "${tag[@]}"
     truncate -s 32M work/metadata.raw
     mke2fs -t ext4 -F -q -b 4096 work/metadata.raw
@@ -98,7 +106,7 @@ for kernel in dist/Image-lk.gz work/aligned; do
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \
         -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=data \
-        -append 'console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007' | tee "$log"
+        -append "console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007 $tee_arg" | tee "$log"
     for context in binder hwbinder vndbinder; do
         grep -F "binder_context_manager: context=$context registered=1" "$log"
         grep -F "binder_context_manager: context=$context registered=0" "$log"

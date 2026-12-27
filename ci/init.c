@@ -456,6 +456,8 @@ int main(void)
 	check_haptic();
 	check_program("/mali64");
 	check_program("/mali32");
+	check_program("/utos64");
+	check_program("/utos32");
 	check_pmic_calendar();
 	check_rtc();
 	check_zram();
