@@ -28,9 +28,87 @@
 #include "ncp15wf104.dtsi"
 };
 
+/* Use only the CPU-local PSCI state from Pissarro. The cluster and system
+ * states require MediaTek power coordination that generic PSCI cannot do.
+ */
+&cpuoff_l { compatible = "arm,idle-state"; };
+&cpuoff_b { compatible = "arm,idle-state"; };
+&cpu0 {
+	cpu-idle-states = <&cpuoff_l>;
+	idle0: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu1 {
+	cpu-idle-states = <&cpuoff_l>;
+	idle1: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu2 {
+	cpu-idle-states = <&cpuoff_l>;
+	idle2: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu3 {
+	cpu-idle-states = <&cpuoff_l>;
+	idle3: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu4 {
+	cpu-idle-states = <&cpuoff_l>;
+	idle4: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu5 {
+	cpu-idle-states = <&cpuoff_l>;
+	idle5: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu6 {
+	cpu-idle-states = <&cpuoff_b>;
+	idle6: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+&cpu7 {
+	cpu-idle-states = <&cpuoff_b>;
+	idle7: thermal-idle { #cooling-cells = <2>; exit-latency-us = <150>; };
+};
+
+/* These vendor nodes alias LVTS registers, not independent thermal banks. */
+&eem_fsm { status = "disabled"; };
+&eemgpu_fsm { status = "disabled"; };
+
 / {
+	lvts: therm_ctrl@1100b000 {
+		compatible = "mediatek,mt6877-lvts";
+		/* Do not claim the intervening peripherals, including UFS. */
+		reg = <0 0x1100b000 0 0x300>, <0 0x11278000 0 0x200>;
+		reg-names = "ap", "mcu";
+		#thermal-sensor-cells = <0>;
+	};
+
 	thermal-zones {
-		/* Only these first three zones have a default sysrst trip in 4.14. */
+		/* MT6877 tzcpu_initcfg.h: 200 ms, adaptive 57 C, sysrst 117 C. */
+		mtktscpu {
+			thermal-sensors = <&lvts>;
+			polling-delay-passive = <200>;
+			polling-delay = <200>;
+			trips {
+				cpu_adaptive: passive {
+					temperature = <57000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+				critical {
+					temperature = <117000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu_adaptive>;
+					cooling-device = <&idle0 0 80>, <&idle1 0 80>,
+						<&idle2 0 80>, <&idle3 0 80>,
+						<&idle4 0 80>, <&idle5 0 80>,
+						<&idle6 0 80>, <&idle7 0 80>;
+				};
+			};
+		};
+
+		/* Only these first three external zones have a default sysrst trip. */
 		mtktsAP {
 			thermal-sensors = <&tboard_thermistor1>;
 			polling-delay-passive = <0>;

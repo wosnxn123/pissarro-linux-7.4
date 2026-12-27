@@ -15,11 +15,28 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
+
 static void fail(const char *message)
 {
 	perror(message);
 	reboot(RB_POWER_OFF);
 	_exit(1);
+}
+
+static void check_lvts(void)
+{
+	int temp;
+
+	if (mt6877_pack_rc(0x01abc123, 0x23def456, 0x45000000) != 0x012345 ||
+	    mt6877_refine_rc(3000, 0) != 3000 || mt6877_refine_rc(3000, 3185) != 3185 ||
+	    mt6877_refine_rc(3000, 3186) != 3000 || mt6877_refine_rc(3186, 3000) != 3186 ||
+	    mt6877_sample_temp(0x10000, 50, &temp) || mt6877_sample_temp(0x4000, 50, &temp) ||
+	    !mt6877_sample_temp(0x14000, 50, &temp) || temp != 25000 ||
+	    !mt6877_sample_temp(0x12000, 50, &temp) || temp != 150230 ||
+	    !mt6877_sample_temp(0x15000, 50, &temp) || temp != -37615)
+		fail("MT6877 LVTS conversion");
+	puts("MT6877 LVTS calibration math, sample validity and drift boundaries passed");
 }
 
 static void check_binder(const char *path)
@@ -150,6 +167,7 @@ int main(void)
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
+	check_lvts();
 	check_program("/memory64");
 	check_program("/memory32");
 	check_program("/storage");

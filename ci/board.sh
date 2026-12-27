@@ -70,6 +70,25 @@ check_board() {
         echo 'Unexpected M-PHY override; MT6877 uses LK handoff' >&2
         exit 1
     fi
+    local lvts=/therm_ctrl@1100b000 cpu_zone=/thermal-zones/mtktscpu cpu cluster id idle cooling=''
+    expect s "$lvts" compatible mediatek,mt6877-lvts
+    expect x "$lvts" reg '0 1100b000 0 300 0 11278000 0 200'
+    expect s "$lvts" reg-names 'ap mcu'
+    expect i "$lvts" clocks "$infra 7"
+    expect i "$cpu_zone" thermal-sensors "$(fdtget -t i "$tree" "$lvts" phandle)"
+    expect i "$cpu_zone/trips/critical" temperature 117000
+    expect i "$cpu_zone/trips/passive" temperature 57000
+    for id in 000 001 002 003 004 005 100 101; do
+        cpu=/cpus/cpu@$id
+        cluster=l
+        if [[ $id == 1* ]]; then cluster=b; fi
+        idle=/cpus/idle-states/cpuoff_$cluster
+        expect s "$idle" compatible arm,idle-state
+        expect x "$idle" arm,psci-suspend-param 10001
+        expect i "$cpu" cpu-idle-states "$(fdtget -t i "$tree" "$idle" phandle)"
+        cooling+="$(fdtget -t i "$tree" "$cpu/thermal-idle" phandle) 0 80 "
+    done
+    expect i "$cpu_zone/cooling-maps/map0" cooling-device "${cooling% }"
     local adc sensor zone index channel trip
     adc=$(fdtget -t i "$tree" /auxadc@11001000 phandle)
     expect s /auxadc@11001000 compatible mediatek,mt6877-auxadc
