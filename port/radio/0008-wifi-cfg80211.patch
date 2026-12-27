@@ -5779,7 +5779,7 @@
 -		DBGLOG(REQ, ERROR, "%s nla_parse_nested failed\n",
 +	if (NLA_PARSE(attr, WIFI_ATTR_SCAN_PASSIVE_N_CH_BACK, data, data_len,
 +		      mtk_scan_param_policy) < 0) {
-+		DBGLOG(REQ, ERROR, "invalid vendor attributes\n");
++		DBGLOG(REQ, ERROR, "%s invalid vendor attributes\n",
  		       __func__);
  		goto fail;
  	}
@@ -5932,7 +5932,7 @@
 -		DBGLOG(REQ, ERROR, "%s nla_parse_nested failed\n",
 +	if (NLA_PARSE(attr, WIFI_ATTRIBUTE_RSSI_MONITOR_START, data, data_len,
 +		      nla_parse_wifi_rssi_monitor) < 0) {
-+		DBGLOG(REQ, ERROR, "invalid vendor attributes\n");
++		DBGLOG(REQ, ERROR, "%s invalid vendor attributes\n",
  		       __func__);
  		goto nla_put_failure;
  	}
@@ -5949,7 +5949,7 @@
 -		DBGLOG(REQ, ERROR, "%s nla_parse_nested failed\n",
 +	if (NLA_PARSE(attr, MKEEP_ALIVE_ATTRIBUTE_PERIOD_MSEC, data, data_len,
 +		      nla_parse_offloading_policy) < 0) {
-+		DBGLOG(REQ, ERROR, "invalid vendor attributes\n");
++		DBGLOG(REQ, ERROR, "%s invalid vendor attributes\n",
  		       __func__);
  		goto nla_put_failure;
  	}

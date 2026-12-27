@@ -257,7 +257,8 @@ Subject: [PATCH] conninfra: use the 7.4 scheduler, timers and device class API
  	gLogAlarm.blank_state = blank_state;
  	if (connlog_is_alarm_enable()) {
  		if (blank_state == 0)
- 			ret = connlog_set_alarm_timer();
+-			ret = connlog_set_alarm_timer();
++			connlog_set_alarm_timer();
  		else
 -			ret = connlog_cancel_alarm_timer();
 +			cancel = true;

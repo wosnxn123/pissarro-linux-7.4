@@ -1,0 +1,285 @@
+From: Pissarro Linux port
+Subject: [PATCH] connfem: use the firmware GPIO descriptor API and balance DT references
+
+--- a/drivers/misc/mediatek/connectivity/connfem/connfem_module.c
++++ b/drivers/misc/mediatek/connectivity/connfem/connfem_module.c
+@@ -6,8 +6,8 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/errno.h>
+-#include <linux/of_platform.h>
+-#include <linux/of_device.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
+ #include <linux/cdev.h>
+ #include <linux/uaccess.h>
+ #include <linux/fs.h>
+--- a/drivers/misc/mediatek/connectivity/connfem/connfem_epaelna.c
++++ b/drivers/misc/mediatek/connectivity/connfem/connfem_epaelna.c
+@@ -6,8 +6,7 @@
+ #include <linux/kernel.h>
+ //#include <linux/err.h>
+ #include <linux/string.h>
+-#include <linux/of_platform.h>
+-#include <linux/of_device.h>
++#include <linux/of.h>
+ #include "connfem.h"
+ 
+ /*******************************************************************************
+@@ -155,9 +154,7 @@
+ 			(result.part[i].pid << fem_id_shift[i][FEMID_PID]);
+ 
+ 		/* Part name */
+-		strncpy(result.part_name[i], np->name,
+-			sizeof(result.part_name[i]) - 1);
+-		result.part_name[i][sizeof(result.part_name[i]) - 1] = 0;
++		strscpy(result.part_name[i], np->name, sizeof(result.part_name[i]));
+ 	}
+ 
+ 	/* Update output parameter */
+--- a/drivers/misc/mediatek/connectivity/connfem/connfem_dt_parser.c
++++ b/drivers/misc/mediatek/connectivity/connfem/connfem_dt_parser.c
+@@ -4,9 +4,9 @@
+  */
+ 
+ #include <linux/kernel.h>
+-#include <linux/of_platform.h>
+-#include <linux/of_device.h>
+-#include <linux/of_gpio.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/iio/consumer.h>
+ #include <linux/slab.h>
+@@ -354,7 +354,7 @@
+ 				     unsigned int *hwid_out)
+ {
+ 	unsigned int hwid = 0;
+-	struct device_node *np_hwid;
++	struct device_node *np_hwid __free(device_node) = NULL;
+ 	unsigned int hwid_tmp = 0;
+ 	unsigned int nbits = 0;
+ 	unsigned int bits = 0;
+@@ -368,7 +368,7 @@
+ 	/* Retrieve hwid by gpio */
+ 	ret = cfm_dt_epaelna_hwid_gpio_parse(np_hwid, &hwid_tmp, &bits);
+ 	if (ret < 0 && ret != -ENOENT) {
+-		return -EINVAL;
++		return ret == -EPROBE_DEFER ? -EAGAIN : ret;
+ 	} else if (ret != -ENOENT) {
+ 		hwid |= (hwid_tmp << nbits);
+ 		nbits += bits;
+@@ -384,6 +384,8 @@
+ 	} else if (ret < 0 && ret != -ENOENT) {
+ 		return -EINVAL;
+ 	} else if (ret != -ENOENT) {
++		if (nbits >= 32 || bits > 32 - nbits)
++			return -EINVAL;
+ 		hwid |= (hwid_tmp << nbits);
+ 		nbits += bits;
+ 	}
+@@ -417,49 +419,32 @@
+ 				     unsigned int *hwid_out,
+ 				     unsigned int *nbits_out)
+ {
+-	int i, cnt, gpio_num;
+-	unsigned int hwid = 0;
+-	unsigned int consumed_bits = 0;
+-	unsigned int gpio_value = 0;
+-
+-	cnt = of_gpio_named_count(np, CFM_DT_PROP_GPIO);
+-	if (cnt <= 0 && cnt != -ENOENT) {
+-		pr_info("[WARN] Invalid '%s' property", CFM_DT_PROP_GPIO);
+-		return -EINVAL;
+-	}
+-
+-	pr_info("Number of HWID GPIO PINs: %d",
+-		(cnt == -ENOENT ? 0 : cnt));
+-
+-	if (cnt <= 0)
+-		return -ENOENT;
+-
+-	/* Retrieve hardware ID based on GPIO PIN(s) value */
+-	for (i = 0; i < cnt; i++) {
+-		/* Retrieve GPIO PIN number */
+-		gpio_num = of_get_named_gpio(np, CFM_DT_PROP_GPIO, i);
+-
+-		/* Abort if it's not valid */
+-		if (!gpio_is_valid(gpio_num)) {
+-			pr_info("[WARN] Invalid '%s' property: idx(%d)err(%d)",
+-				CFM_DT_NODE_HWID,
+-				i, gpio_num);
+-			hwid = 0;
+-			return -EINVAL;
+-		}
+-
+-		/* Read GPIO PIN */
+-		gpio_value = gpio_get_value(gpio_num);
+-		hwid |= ((gpio_value & 0x1) << i);
+-		pr_info("%s[%d]: GPIO(%d)=%d, hwid(%u)",
+-			CFM_DT_NODE_HWID, i,
+-			gpio_num, gpio_value, hwid);
+-
+-		consumed_bits++;
+-	}
+-
+-	*hwid_out = hwid;
+-	*nbits_out = consumed_bits;
++	unsigned int hwid = 0;
++	int i, cnt;
++
++	if (!of_property_present(np, CFM_DT_PROP_GPIO))
++		return -ENOENT;
++	cnt = of_count_phandle_with_args(np, CFM_DT_PROP_GPIO, "#gpio-cells");
++	if (cnt < 1 || cnt > 32)
++		return -EINVAL;
++	for (i = 0; i < cnt; i++) {
++		struct gpio_desc *pin;
++		int value;
++
++		/* These are physical strapping bits, not logical enables. */
++		pin = fwnode_gpiod_get_index(of_fwnode_handle(np), NULL, i,
++					      GPIOD_IN, "connfem-hwid");
++		if (IS_ERR(pin))
++			return PTR_ERR(pin);
++		value = gpiod_get_raw_value_cansleep(pin);
++		gpiod_put(pin);
++		if (value < 0)
++			return value;
++		if (value)
++			hwid |= BIT(i);
++	}
++	*hwid_out = hwid;
++	*nbits_out = cnt;
+ 
+ 	return 0;
+ }
+@@ -490,7 +475,7 @@
+ 		unsigned int *hwid_out,
+ 		unsigned int *nbits_out)
+ {
+-	struct device_node *pmic_node;
++	struct device_node *pmic_node __free(device_node) = NULL;
+ 	int i, err, cnt, bits;
+ 	const char *channel_name;
+ 	char range_n[sizeof(CFM_DT_PROP_RANGE_PREFIX) + 10 + 1];
+@@ -563,6 +548,8 @@
+ 		else if (err < 0)
+ 			return -EINVAL;
+ 
++		if (nbits >= 32 || bits < 0 || bits > 32 - nbits)
++			return -EINVAL;
+ 		hwid |= (hwid_tmp << nbits);
+ 		nbits += bits;
+ 
+@@ -1054,7 +1041,6 @@
+ 			if (!of_get_property(np, CFM_DT_PROP_PINMUX, NULL)) {
+ 				pr_info("Missing '%s' property",
+ 					CFM_DT_PROP_PINMUX);
+-				of_node_put(np);
+ 				continue;
+ 			}
+ 
+@@ -1069,8 +1055,6 @@
+ 			err = cfm_epaelna_pincfg_populate(&pctl_data, &result);
+ 			if (err < 0)
+ 				break;
+-
+-			of_node_put(np);
+ 		}
+ 		if (err < 0)
+ 			break;
+--- a/drivers/misc/mediatek/connectivity/gps/data_link/link/gps_dl_link_event_proc.c
++++ b/drivers/misc/mediatek/connectivity/gps/data_link/link/gps_dl_link_event_proc.c
+@@ -200,9 +200,6 @@
+ 			GDL_LOGXD(link_id, "dsp state is off, do nothing for %s",
+ 				gps_dl_link_event_name(evt));
+ 
+-			if (evt != GPS_DL_EVT_LINK_CLOSE)
+-				gps_dl_set_show_reg_rw_log(show_log);
+-
+ 			goto _close_or_reset_ack;
+ 		} else if (GPS_DSP_ST_HW_STOP_MODE == gps_dsp_state_get(link_id)) {
+ 			/* exit deep stop mode and turn off it
+--- a/drivers/misc/mediatek/connectivity/gps/data_link/link/gps_dl_subsys_reset.c
++++ b/drivers/misc/mediatek/connectivity/gps/data_link/link/gps_dl_subsys_reset.c
+@@ -351,8 +351,8 @@
+ 		}
+ 
+ 		check_cnt++;
+-		GDL_LOGE("cnt=%d, readable=%d, hung_value=0x%x, trigger_reset=%d(%d,%d)",
+-			check_cnt, readable, hung_value, trigger, trigger_ret, dump_on_hung_value_zero);
++		GDL_LOGE("cnt=%d, readable=%d, hung_value=0x%x, trigger_reset=%d(%d)",
++			check_cnt, readable, hung_value, trigger, trigger_ret);
+ 	} while (check_again);
+ 	return false;
+ #else
+--- a/drivers/misc/mediatek/connectivity/conninfra/debug_utility/connsyslog/connsyslog.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/debug_utility/connsyslog/connsyslog.c
+@@ -8,6 +8,7 @@
+ */
+ #include <linux/spinlock.h>
+ #include <linux/slab.h>
++#include <linux/vmalloc.h>
+ #include <linux/uaccess.h>
+ #include <linux/workqueue.h>
+ #include <linux/ratelimit.h>
+--- a/drivers/misc/mediatek/connectivity/power_throttling/adapter.c
++++ b/drivers/misc/mediatek/connectivity/power_throttling/adapter.c
+@@ -363,7 +363,7 @@
+ 	}
+ 
+ 	if (g_event_cb_tbl[drv] == NULL) {
+-		pr_info("event cb is not registered.\n", drv);
++		pr_info("driver %d has no power event callback\n", drv);
+ 		return -2;
+ 	}
+ 
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_pos.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_pos.c
+@@ -969,7 +969,7 @@
+ 	 */
+ 	check = consys_spi_read_nolock(SYS_SPI_TOP, ATOP_CHIP_ID, &adie_id);
+ 	if (check || (adie_id & 0xffff0000) != 0x66350000) {
+-		pr_err("[%s] get a-die fail, ret=%d adie_id=0x%x\n", check, adie_id);
++		pr_err("[%s] get a-die fail, ret=%d adie_id=0x%x\n", __func__, check, adie_id);
+ 		consys_sema_release_mt6877(CONN_SEMA_RFSPI_INDEX);
+ 		return -1;
+ 	}
+@@ -1720,7 +1720,7 @@
+ 	CONSYS_REG_BIT_POLLING(
+ 		CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr, op->polling_bit, 0, 100, 50, check);
+ 	if (check != 0) {
+-		pr_err("[%s][%s][STEP1] polling 0x%08x bit %d fail. Value=0x%08x\n",
++		pr_err("[%s][%s][STEP1] polling 0x%08lx bit %d fail. Value=0x%08x\n",
+ 			__func__, get_spi_sys_name(subsystem), CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr,
+ 			op->polling_bit,
+ 			CONSYS_REG_READ(CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr));
+@@ -1738,7 +1738,7 @@
+ 	CONSYS_REG_BIT_POLLING(
+ 		CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr, op->polling_bit, 0, 100, 50, check);
+ 	if (check != 0) {
+-		pr_err("[%s][%d][STEP4] polling 0x%08x bit %d fail. Value=0x%08x\n",
++		pr_err("[%s][%d][STEP4] polling 0x%08lx bit %d fail. Value=0x%08x\n",
+ 			__func__, subsystem, CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr,
+ 			op->polling_bit,
+ 			CONSYS_REG_READ(CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr));
+@@ -1791,7 +1791,7 @@
+ 		CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr,
+ 		op->polling_bit, 0, 100, 50, check);
+ 	if (check != 0) {
+-		pr_err("[%s][%s][STEP1] polling 0x%08x bit %d fail. Value=0x%08x\n",
++		pr_err("[%s][%s][STEP1] polling 0x%08lx bit %d fail. Value=0x%08x\n",
+ 			__func__, get_spi_sys_name(subsystem), CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr,
+ 			op->polling_bit,
+ 			CONSYS_REG_READ(CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr));
+@@ -1807,7 +1807,7 @@
+ 	check = 0;
+ 	CONSYS_REG_BIT_POLLING(CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr, op->polling_bit, 0, 100, 50, check);
+ 	if (check != 0) {
+-		pr_err("[%s][%s][STEP4] polling 0x%08x bit %d fail. Value=0x%08x\n",
++		pr_err("[%s][%s][STEP4] polling 0x%08lx bit %d fail. Value=0x%08x\n",
+ 			__func__, get_spi_sys_name(subsystem), CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr,
+ 			op->polling_bit,
+ 			CONSYS_REG_READ(CONN_REG_CONN_RF_SPI_MST_REG_ADDR + op->busy_cr));

@@ -3,6 +3,7 @@
  * conninfra/platform/mt6877/mt6877_pmic.c. Serialized by core_lock.
  */
 #include <linux/delay.h>
+#include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>

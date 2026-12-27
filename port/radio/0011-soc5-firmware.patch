@@ -1,0 +1,542 @@
+From: Pissarro Linux port
+Subject: [PATCH] gen4m: separate SOC5 normal firmware protocol from factory test functions
+
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic_cmd_event.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic_cmd_event.h
+@@ -146,6 +146,7 @@
+ #define IQ_FILE_LINE_OFFSET     18
+ #define IQ_FILE_IQ_STR_LEN	 8
+ #define RTN_IQ_DATA_LEN         1024	/* return 1k per packet */
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ #define MCAST_WCID_TO_REMOVE	0
+ 
+@@ -176,6 +177,7 @@
+ 		(STA_TYPE_STA|NETWORK_INFRA|STA_TYPE_TDLS)
+ #define CONNECTION_WDS			(STA_TYPE_WDS|NETWORK_WDS)
+ 
++#if CFG_SUPPORT_QA_TOOL
+ #define ICAP_CONTENT_ADC		0x10000006
+ #define ICAP_CONTENT_TOAE		0x7
+ #define ICAP_CONTENT_SPECTRUM	0xB
+@@ -184,6 +186,7 @@
+ #define ICAP_CONTENT_FIIQ		0x48
+ #define ICAP_CONTENT_FDIQ		0x49
+ 
++#endif /* CFG_SUPPORT_QA_TOOL */
+ #define MAX_UEVENT_LEN	300
+ 
+ #if CFG_SUPPORT_BUFFER_MODE
+@@ -228,6 +231,7 @@
+ 
+ #endif /* CFG_SUPPORT_BUFFER_MODE */
+ 
++#if CFG_SUPPORT_QA_TOOL
+ 
+ struct CMD_SET_TX_TARGET_POWER {
+ 	int8_t cTxPwr2G4Cck;       /* signed, in unit of 0.5dBm */
+@@ -278,6 +282,7 @@
+ 	int8_t cTxPwr5GHT40_MCS7;
+ };
+ 
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ /*
+  * Definitions for extension CMD_ID
+@@ -354,6 +359,7 @@
+ 	EXT_CMD_ID_CR4_DMASHDL_DVT = 0xAB
+ };
+ 
++#if CFG_SUPPORT_QA_TOOL
+ enum NDIS_802_11_WEP_STATUS {
+ 	Ndis802_11WEPEnabled,
+ 	Ndis802_11Encryption1Enabled = Ndis802_11WEPEnabled,
+@@ -3553,8 +3559,10 @@
+ uint32_t nicCmdEventCasanLoadType(IN struct ADAPTER *prAdapter,
+ 					IN uint8_t *pucEventBuf);
+ 
++#if CFG_SUPPORT_QA_TOOL
+ void nicExtEventICapIQData(IN struct ADAPTER *prAdapter,
+ 			   IN uint8_t *pucEventBuf);
++#endif /* CFG_SUPPORT_QA_TOOL */
+ void nicEventLinkQuality(IN struct ADAPTER *prAdapter,
+ 			 IN struct WIFI_EVENT *prEvent);
+ void nicEventLayer0ExtMagic(IN struct ADAPTER *prAdapter,
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/wlan_oid.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/wlan_oid.h
+@@ -749,7 +749,7 @@
+ };
+ #endif
+ 
+-#if CFG_SUPPORT_QA_TOOL
++/* Station, BSS and eFuse response layouts also used on production SOC5. */
+ #if CFG_SUPPORT_BUFFER_MODE
+ struct BIN_CONTENT {
+ 	uint16_t u2Addr;
+@@ -922,6 +922,7 @@
+ 	BSS_INFO_SYNC_MODE = 9,
+ 	BSS_INFO_MAX_NUM
+ };
++#if CFG_SUPPORT_QA_TOOL
+ 
+ union PFMU_PROFILE_TAG1 {
+ 	struct {
+@@ -1155,6 +1156,7 @@
+ 	uint8_t acuReserve[6];
+ };
+ 
++#endif /* CFG_SUPPORT_QA_TOOL */
+ struct TXBF_PFMU_STA_INFO {
+ 	uint16_t u2PfmuId;	/* 0xFFFF means no access right for PFMU */
+ 	uint8_t fgSU_MU;		/* 0 : SU, 1 : MU */
+@@ -1186,6 +1188,7 @@
+ 	uint8_t aucReserved[3];
+ };
+ 
++#if CFG_SUPPORT_QA_TOOL
+ struct STA_REC_UPD_ENTRY {
+ 	struct TXBF_PFMU_STA_INFO rTxBfPfmuStaInfo;
+ 	uint8_t aucAddr[PARAM_MAC_ADDR_LEN];
+@@ -1520,7 +1523,6 @@
+ };
+ #endif /* CFG_SUPPORT_MU_MIMO */
+ #endif /* CFG_SUPPORT_TX_BF */
+-#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ struct PARAM_CUSTOM_MEM_DUMP_STRUCT {
+ 	uint32_t u4Address;
+@@ -3561,6 +3563,7 @@
+ 			   IN uint32_t u4SetBufferLen,
+ 			   OUT uint32_t *pu4SetInfoLen);
+ 
++#if CFG_SUPPORT_QA_TOOL
+ /* RF Test related APIs */
+ uint32_t
+ wlanoidRftestSetTestMode(IN struct ADAPTER *prAdapter,
+@@ -3605,6 +3608,7 @@
+ void wlanoidRfTestICapRawDataProc(IN struct ADAPTER *prAdapter,
+ 				  uint32_t u4CapStartAddr,
+ 				  uint32_t u4TotalBufferSize);
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ #if CFG_SUPPORT_WAPI
+ uint32_t
+@@ -3932,11 +3936,13 @@
+ 		     OUT uint32_t *pu4SetInfoLen);
+ #endif /*#if CFG_SUPPORT_DBDC*/
+ 
++#if CFG_SUPPORT_QA_TOOL
+ uint32_t
+ wlanoidQuerySetTxTargetPower(IN struct ADAPTER *prAdapter,
+ 			     IN void *pvSetBuffer,
+ 			     IN uint32_t u4SetBufferLen,
+ 			     OUT uint32_t *pu4SetInfoLen);
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+ uint32_t
+@@ -4342,10 +4348,12 @@
+ 			    IN uint32_t u4SetBufferLen,
+ 			    OUT uint32_t *pu4SetInfoLen);
+ 
++#if CFG_SUPPORT_QA_TOOL
+ uint32_t wlanoidRfTestICapGetIQData(IN struct ADAPTER *prAdapter,
+ 				    OUT void *pvSetBuffer,
+ 				    IN uint32_t u4SetBufferLen,
+ 				    OUT uint32_t *pu4SetInfoLen);
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ 
+ #ifdef CFG_SUPPORT_LINK_QUALITY_MONITOR
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c
+@@ -9888,6 +9888,7 @@
+ }
+ #endif /* fos_change end */
+ 
++#if CFG_SUPPORT_QA_TOOL
+ /*----------------------------------------------------------------------------*/
+ /*!
+  * \brief Set driver to switch into RF test mode
+@@ -10589,6 +10590,7 @@
+ 				   sizeof(struct CMD_TEST_CTRL),
+ 				   (uint8_t *) &rCmdTestCtrl, NULL, 0);
+ }
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ /*----------------------------------------------------------------------------*/
+ /*!
+@@ -14117,6 +14119,7 @@
+ }
+ #endif /*#if CFG_SUPPORT_DBDC*/
+ 
++#if CFG_SUPPORT_QA_TOOL
+ /*----------------------------------------------------------------------------*/
+ /*!
+  * \brief This routine is called to set tx target power base.
+@@ -14184,6 +14187,7 @@
+ 	return rWlanStatus;
+ }
+ 
++#endif /* CFG_SUPPORT_QA_TOOL */
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+ /*----------------------------------------------------------------------------*/
+ /*!
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c
+@@ -541,16 +541,12 @@
+ 
+ /* OID set handlers allowed in RF test mode */
+ PFN_OID_HANDLER_FUNC apfnOidSetHandlerAllowedInRFTest[] = {
+-	wlanoidRftestSetTestMode,
+-	wlanoidRftestSetAbortTestMode,
+-	wlanoidRftestSetAutoTest,
+ 	wlanoidSetMcrWrite,
+ 	wlanoidSetEepromWrite
+ };
+ 
+ /* OID query handlers allowed in RF test mode */
+ PFN_OID_HANDLER_FUNC apfnOidQueryHandlerAllowedInRFTest[] = {
+-	wlanoidRftestQueryAutoTest,
+ 	wlanoidQueryMcrRead,
+ 	wlanoidQueryEepromRead
+ }
+@@ -558,8 +554,6 @@
+ ;
+ 
+ PFN_OID_HANDLER_FUNC apfnOidWOTimeoutCheck[] = {
+-	wlanoidRftestSetTestMode,
+-	wlanoidRftestSetAbortTestMode,
+ 	wlanoidSetAcpiDevicePowerState,
+ };
+ 
+@@ -986,7 +980,6 @@
+ #endif
+ 	/* QA_TOOL and ICAP info struct */
+ 	prAdapter->rIcapInfo.eIcapState = ICAP_STATE_INIT;
+-	prAdapter->rIcapInfo.u2DumpIndex = 0;
+ 	prAdapter->rIcapInfo.u4CapNode = 0;
+ 
+ 	/* MGMT Initialization */
+@@ -6726,12 +6719,10 @@
+ 	uint8_t *prEventBuff;
+ 	struct WIFI_EVENT *prEvent;
+ 	struct mt66xx_chip_info *prChipInfo;
+-	uint32_t chip_id;
+ 	uint32_t u4Time;
+ 
+ 	ASSERT(prAdapter);
+ 	prChipInfo = prAdapter->chip_info;
+-	chip_id = prChipInfo->chip_id;
+ 
+ 	ASSERT(prAdapter);
+ 
+@@ -6859,23 +6850,14 @@
+ 		cnmMemFree(prAdapter, prEventBuff);
+ 	}
+ 
+-	/* Fill capability for different Chip version */
+-	if (chip_id == HQA_CHIP_ID_6632) {
+-		/* 6632 only */
+-		prAdapter->fgIsSupportBufferBinSize16Byte = TRUE;
+-		prAdapter->fgIsSupportDelayCal = FALSE;
+-		prAdapter->fgIsSupportGetFreeEfuseBlockCount = FALSE;
+-		prAdapter->fgIsSupportQAAccessEfuse = FALSE;
+-		prAdapter->fgIsSupportPowerOnSendBufferModeCMD = FALSE;
+-		prAdapter->fgIsSupportGetTxPower = FALSE;
+-	} else {
+-		prAdapter->fgIsSupportBufferBinSize16Byte = FALSE;
+-		prAdapter->fgIsSupportDelayCal = TRUE;
+-		prAdapter->fgIsSupportGetFreeEfuseBlockCount = TRUE;
+-		prAdapter->fgIsSupportQAAccessEfuse = TRUE;
+-		prAdapter->fgIsSupportPowerOnSendBufferModeCMD = TRUE;
+-		prAdapter->fgIsSupportGetTxPower = TRUE;
+-	}
++	/* SOC5 supports delayed calibration via the conninfra pre-cal path.
++	 * There is no QA efuse access or separate buffer-bin loader. */
++	prAdapter->fgIsSupportBufferBinSize16Byte = FALSE;
++	prAdapter->fgIsSupportDelayCal = TRUE;
++	prAdapter->fgIsSupportGetFreeEfuseBlockCount = FALSE;
++	prAdapter->fgIsSupportQAAccessEfuse = FALSE;
++	prAdapter->fgIsSupportPowerOnSendBufferModeCMD = FALSE;
++	prAdapter->fgIsSupportGetTxPower = TRUE;
+ 
+ 	return WLAN_STATUS_SUCCESS;
+ }
+@@ -13335,12 +13317,20 @@
+ 	uint32_t u4temp = 0;
+ 	uint32_t index = 0;
+ 
+-	wlanChipConfig(prAdapter, &arQueryMib[0], sizeof(arQueryMib));
++	memset(prTRxInfo, 0, sizeof(*prTRxInfo));
++	if (wlanChipConfig(prAdapter, arQueryMib, sizeof(arQueryMib)) < 0)
++		return;
+ 	DBGLOG(REQ, INFO, "Mib:%s\n", arQueryMib);
+ 	pucItem = (uint8_t *)kalStrtokR(&arQueryMib[0], " ", &pucSavedPtr);
+-	while (pucItem) {
+-		kalkStrtou32(pucItem, 0, &u4temp);
+-		*(((uint32_t *)prTRxInfo) + index) = u4temp;
++	while (pucItem && index < 6) {
++		if (kalkStrtou32(pucItem, 0, &u4temp))
++			return;
++		if (index < 2)
++			prTRxInfo->u4TxFail[index] = u4temp;
++		else if (index < 4)
++			prTRxInfo->u4RxFail[index - 2] = u4temp;
++		else
++			prTRxInfo->u4TxHwRetry[index - 4] = u4temp;
+ 		pucItem =
+ 			(uint8_t *)kalStrtokR(NULL, " ", &pucSavedPtr);
+ 		index++;
+@@ -13354,11 +13344,13 @@
+ 	pucSavedPtr = NULL;
+ 	u4temp = 0;
+ 	index = 0;
+-	wlanChipConfig(prAdapter, &arQueryTRx[0], sizeof(arQueryTRx));
++	if (wlanChipConfig(prAdapter, arQueryTRx, sizeof(arQueryTRx)) < 0)
++		return;
+ 	DBGLOG(REQ, INFO, "TRX:%s\n", arQueryTRx);
+ 	pucItem = (uint8_t *)kalStrtokR(&arQueryTRx[0], " ", &pucSavedPtr);
+-	while (pucItem) {
+-		kalkStrtou32(pucItem, 0, &u4temp);
++	while (pucItem && index / 2 < ARRAY_SIZE(prTRxInfo->u4TxOk)) {
++		if (kalkStrtou32(pucItem, 0, &u4temp))
++			return;
+ 		if (index % 2 == 0)
+ 			prTRxInfo->u4TxOk[index / 2] = u4temp;
+ 		else
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_cmd_event.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_cmd_event.c
+@@ -3285,6 +3285,7 @@
+ #endif
+ }
+ 
++#if CFG_SUPPORT_QA_TOOL
+ void nicExtEventReCalData(IN struct ADAPTER *prAdapter, IN uint8_t *pucEventBuf)
+ {
+ 	struct EXT_EVENT_RECAL_DATA_T *prReCalData = NULL;
+@@ -3512,6 +3513,7 @@
+ 
+ 	return u4QueryInfoLen;
+ }
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ void nicEventLayer0ExtMagic(IN struct ADAPTER *prAdapter,
+ 			    IN struct WIFI_EVENT *prEvent)
+@@ -3545,11 +3547,13 @@
+ 		break;
+ 	}
+ 
++#if CFG_SUPPORT_QA_TOOL
+ 	case EXT_EVENT_ID_RF_TEST:
+ 		u4QueryInfoLen = nicRfTestEventHandler(prAdapter, prEvent);
+ 		prCmdInfo = nicGetPendingCmdInfo(prAdapter,
+ 						 prEvent->ucSeqNum);
+ 		break;
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ 	case EXT_EVENT_ID_GET_TX_POWER:
+ 	{
+@@ -3581,6 +3585,7 @@
+ 		break;
+ 	}
+ 
++#if CFG_SUPPORT_QA_TOOL
+ 	case EXT_EVENT_ID_BF_STATUS_READ:
+ 		prCmdInfo = nicGetPendingCmdInfo(prAdapter, prEvent->ucSeqNum);
+ 		if (prCmdInfo != NULL && prCmdInfo->pfCmdDoneHandler) {
+@@ -3591,6 +3596,7 @@
+ 						    prExtBfStatus->aucBuf);
+ 		}
+ 		break;
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ 	case EXT_EVENT_ID_MAX_AMSDU_LENGTH_UPDATE:
+ 	{
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_init.c
+@@ -186,12 +186,14 @@
+ #define CFG_EEPRM_FILENAME    "EEPROM"
+ #define FILE_NAME_MAX     64
+ 
++#if CFG_SUPPORT_QA_TOOL
+ #if (CFG_EFUSE_BUFFER_MODE_DELAY_CAL == 1)
+ static uint8_t *apucEepromName[] = {
+ 	(uint8_t *) CFG_EEPRM_FILENAME "_MT",
+ 	NULL
+ };
+ #endif
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ /* For running on X86 UT environment */
+ #if defined(UT_TEST_MODE) && defined(CFG_BUILD_X86_PLATFORM)
+@@ -4026,6 +4028,7 @@
+ }
+ 
+ 
++#if CFG_SUPPORT_QA_TOOL
+ /*----------------------------------------------------------------------------*/
+ /*!
+  * \brief this function send buffer bin EEPROB_MTxxxx.bin to FW.
+@@ -4301,6 +4304,7 @@
+ 
+ 	return retWlanStat;
+ }
++#endif /* CFG_SUPPORT_QA_TOOL */
+ #if (CONFIG_WLAN_SERVICE == 1)
+ uint32_t wlanServiceInit(struct GLUE_INFO *prGlueInfo)
+ {
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h
+@@ -1426,10 +1426,12 @@
+ 
+ void wlanGetConfig(struct ADAPTER *prAdapter);
+ 
++#if CFG_SUPPORT_QA_TOOL
+ uint32_t wlanDownloadBufferBin(struct ADAPTER *prAdapter);
+ 
+ uint32_t wlanConnacDownloadBufferBin(struct ADAPTER
+ 				     *prAdapter);
++#endif /* CFG_SUPPORT_QA_TOOL */
+ 
+ /*******************************************************************************
+  *			 E X T E R N A L   F U N C T I O N S / V A R I A B L E
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
+@@ -145,7 +145,7 @@
+  *******************************************************************************
+  */
+ 
+-struct GNU_PACKED TPUT_FACTOR_LIST_T {
++struct __packed TPUT_FACTOR_LIST_T {
+ 	/** Event source: TPUT_EVENT_START ~ */
+ 	uint32_t u4EvtId;
+ 
+@@ -155,7 +155,7 @@
+ 	uint8_t Cont[0];
+ };
+ 
+-struct GNU_PACKED TPUT_SUB_FACTOR_T {
++struct __packed TPUT_SUB_FACTOR_T {
+ 	/** sub header */
+ 	uint8_t ucTag;
+ 	uint16_t u2Len;
+@@ -164,7 +164,7 @@
+ 	uint8_t Cont[0];
+ };
+ 
+-struct GNU_PACKED TPUT_BKRS_FACTOR_T {
++struct __packed TPUT_BKRS_FACTOR_T {
+ 	/** Collection type: TPUT_COLL_CMD_INIT ~ */
+ 	uint32_t u4EvtId;
+ 
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/include/gl_typedef.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/include/gl_typedef.h
+@@ -203,8 +203,7 @@
+  */
+ #ifndef ENTRY_OF
+ #define ENTRY_OF(_addrOfField, _type, _field) \
+-	((_type *)((int8_t *)(_addrOfField) - \
+-	(int8_t *)OFFSET_OF(_type, _field)))
++	((_type *)((int8_t *)(_addrOfField) - OFFSET_OF(_type, _field)))
+ #endif /* ENTRY_OF */
+ 
+ /* This macro align the input value to the DW boundary.
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic/mac.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic/mac.h
+@@ -2527,7 +2527,7 @@
+ struct IE_SUPPORTED_CHANNELS {
+ 	uint8_t ucId;
+ 	uint8_t ucLength;
+-	uint8_t ucChannelNum[0];
++	uint8_t ucChannelNum[];
+ } __KAL_ATTRIB_PACKED__;
+ 
+ /* 7.3.2.20 Channel Switch Announcement element*/
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic/nic_rx.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic/nic_rx.h
+@@ -908,7 +908,7 @@
+ struct HW_MAC_RX_REPORT {
+ 	uint32_t u4Header[RX_RPT_HDR_LEN];
+ 	uint32_t u4UserInfo[RX_RPT_USER_INFO_LEN];
+-	struct HW_MAC_RX_RPT_BLK rRxvBlk[0];
++	struct HW_MAC_RX_RPT_BLK rRxvBlk[];
+ };
+ 
+ struct SW_RFB {
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_rx.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_rx.c
+@@ -3817,7 +3817,7 @@
+ 	struct HW_MAC_RX_REPORT *prRxRpt;
+ 	uint32_t *prRxv = NULL;
+ 	uint32_t u4RxvOfst, u4Idx;
+-	uint16_t u2RxByteCntHw, u2RxByteCntSw, u2PRXVCnt;
++	uint16_t u2RxByteCntHw, u2RxByteCntSw;
+ 	uint8_t ucDataType;
+ 	struct SW_RX_RPT_BLK_RXV *prRxRptBlkRxv = NULL;
+ 
+@@ -3826,14 +3826,10 @@
+ 
+ 	prRxRpt = (struct HW_MAC_RX_REPORT *)prSwRfb->pucRecvBuff;
+ 	u2RxByteCntHw = RX_RPT_GET_RX_BYTE_COUNT(prRxRpt);
+-	u2RxByteCntSw = RX_RPT_HDR_LEN + RX_RPT_USER_INFO_LEN;
+-	u2PRXVCnt = RX_RPT_GET_RXV_PRXV_BYTE_COUNT(prRxRpt);
+-	u4RxvOfst = (RX_RPT_HDR_LEN + RX_RPT_USER_INFO_LEN
+-		+ RX_RPT_BLK_HDR_LEN) << 2;
+-
+-	/* Sanity check */
+-	if (RX_RPT_GET_RXV_BLK_EXIST(prRxRpt))
+-		u2RxByteCntSw += RX_RPT_BLK_HDR_LEN;
++	u2RxByteCntSw = RX_RPT_HDR_LEN + RX_RPT_USER_INFO_LEN + RX_RPT_BLK_HDR_LEN;
++	u4RxvOfst = u2RxByteCntSw << 2;
++	if (u2RxByteCntHw < u4RxvOfst || !RX_RPT_GET_RXV_BLK_EXIST(prRxRpt))
++		return;
+ 	if (RX_RPT_GET_RXV_TYPE_CRXV1_VLD(prRxRpt))
+ 		u2RxByteCntSw += RX_RPT_BLK_CRXV1_LEN;
+ 	if (RX_RPT_GET_RXV_TYPE_PRXV1_VLD(prRxRpt))
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/p2p_func.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/p2p_func.c
+@@ -4003,6 +4003,8 @@
+ 		DBGLOG(P2P, ERROR, "Invalid parameter.\n");
+ 		return;
+ 	}
++	if (prSwRfb->u2PacketLen < offsetof(struct WLAN_ACTION_FRAME, ucActionDetails))
++		return;
+ 	prActFrame = (struct WLAN_ACTION_FRAME *) prSwRfb->pvHeader;
+ 
+ 	prP2pDevFsmInfo = prAdapter->rWifiVar.prP2pDevFsmInfo;
+@@ -4033,8 +4035,9 @@
+ 				sizeof(struct WLAN_PUBLIC_VENDOR_ACTION_FRAME))
+ 			break;
+ 
+-		WLAN_GET_FIELD_BE24(prActFrame->ucActionDetails, &u4Oui);
+-		ucOuiType = prActFrame->ucActionDetails[3];
++		prActPubVenFrame = (struct WLAN_PUBLIC_VENDOR_ACTION_FRAME *)prActFrame;
++		WLAN_GET_FIELD_BE24(prActPubVenFrame->ucOUI, &u4Oui);
++		ucOuiType = prActPubVenFrame->ucSubType;
+ 		DBGLOG(P2P, TRACE, "Action: oui: 0x%x, type: 0x%x\n",
+ 			u4Oui, ucOuiType);
+ 
+@@ -4042,9 +4045,6 @@
+ 			break;
+ 
+ 		if (ucOuiType == P2P_OUI_TYPE) {
+-			prActPubVenFrame =
+-				(struct WLAN_PUBLIC_VENDOR_ACTION_FRAME *)
+-				prActFrame;
+ 			p2pProcessActionResponse(prAdapter,
+ 				prActPubVenFrame->ucPubSubType);
+ 			if (prActPubVenFrame->ucPubSubType == P2P_GO_NEG_REQ)
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/rlm_domain.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/rlm_domain.c
+@@ -5953,8 +5953,8 @@
+ 
+ 			/* first tag should be AX160 */
+ 			pcContTmp = txPwrGetString(&pcContCur, ",");
+-			if (!pcContTmp || !kalStrCmp(pcContTmp,
+-				     PWR_CTRL_CHNL_TYPE_KEY_5G_AX160) == 0) {
++			if (!pcContTmp || kalStrCmp(pcContTmp,
++					PWR_CTRL_CHNL_TYPE_KEY_5G_AX160)) {
+ 				DBGLOG(RLM, ERROR,
+ 					"parse AX160 error, %s\n", pcContTmp);
+ 				goto clearLabel;
