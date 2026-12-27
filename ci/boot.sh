@@ -33,6 +33,7 @@ for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -Iport/usb/linux/include/uapi \
         ci/mtp.c -o "work/mtp-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -DMALI_USE_CSF=0 -DMTK_GPU_BM_2 \
+        -Iwork/include -include work/linux/include/linux/kconfig.h \
         -isystem "$rely_gpu/include/uapi/gpu/arm/midgard" -c ci/mali_rely.c -o "work/rely-$arch.o"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -DMALI_USE_CSF=0 -static \
         -isystem work/sources/bifrost/include/uapi/gpu/arm/bifrost \
@@ -69,7 +70,7 @@ work/out/scripts/gen_init_cpio work/ramfs.list > work/ramfs.cpio
 # Test the four parameters LK appends, at an address reserved only in virt.
 python3 ci/ram.py
 log=work/logs/warm-ram.log
-timeout 60 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 4096 -smp 2 \
+timeout 60 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 4096 -smp 2 \
     -nographic -nic none -kernel dist/Image-lk.gz -initrd work/ramfs.cpio -dtb work/ram.dtb \
     -append 'console=ttyAMA0 rdinit=/ram cma=16M panic=0 oops=panic ramoops.mem_address=0x9df00000 ramoops.mem_size=0x100000 ramoops.pmsg_size=0x40000 ramoops.console_size=0x80000' \
     | tee "$log"
@@ -79,7 +80,7 @@ if grep -E 'Kernel panic|WARNING: |BUG: |Oops:|failed to (allocate memory for no
 
 truncate -s 256M work/template.raw
 mkfs.f2fs -g android -q -f work/template.raw
-qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu max -m 1536 -smp 2 \
+qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu "$QEMU_CPU" -m 1536 -smp 2 \
     -display none -nic none
 for kernel in dist/Image-lk.gz work/aligned; do
     log="work/logs/boot-${kernel##*/}.log"
@@ -91,7 +92,7 @@ for kernel in dist/Image-lk.gz work/aligned; do
     mke2fs -t ext4 -F -q -b 4096 work/metadata.raw
     truncate -s 0 work/userdata.raw
     truncate -s 256M work/userdata.raw
-    timeout 150 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 1536 -smp 2 \
+    timeout 150 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 1536 -smp 2 \
         -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio -dtb work/smoke.dtb \
         -device virtio-rng-device \
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \

@@ -25,6 +25,9 @@ jobs:
       CCACHE_MAXSIZE: 2G
       KBUILD_BUILD_USER: builder
       KBUILD_BUILD_HOST: github-actions
+      # A55 is MT6877's little core. QEMU 8.2 TCG's synthetic max CPU has
+      # FEAT_MOPS with a SETM underflow (QEMU bab209af35037b33).
+      QEMU_CPU: cortex-a55
       KBUILD_BUILD_VERSION: '1'
       LOCALVERSION: ''
       PISSARRO_OTA: https://cdnorg.d.miui.com/OS1.0.24.0.TKTCNXM/miui_PISSARRO_OS1.0.24.0.TKTCNXM_77f85b2180_13.0.zip

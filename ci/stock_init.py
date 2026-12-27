@@ -83,7 +83,7 @@ def boot(root, uri=None):
             "androidboot.force_normal_boot=1")
     cmd = ["timeout", "600" if uri else "60", "qemu-system-aarch64", "-machine", "virt,gic-version=3",
            # Stock init assigns threads to CPU sets 0-7, 4-7, and 0-5.
-           "-cpu", "max", "-smp", "8" if uri else "2", "-m", "2048", "-display", "none", "-monitor", "none",
+           "-cpu", os.environ["QEMU_CPU"], "-smp", "8" if uri else "2", "-m", "2048", "-display", "none", "-monitor", "none",
            "-serial", "stdio", "-no-reboot", "-nic", "none", "-kernel", root / "repacked/kernel",
            "-initrd", root / "repacked/ramdisk"]
     if uri:
@@ -93,7 +93,7 @@ def boot(root, uri=None):
         # as the phone. Never replace Xiaomi's init scripts or ueventd rules.
         dtb = root / "virt.dtb"
         subprocess.run(["qemu-system-aarch64", "-machine", f"virt,gic-version=3,dumpdtb={dtb}",
-                        "-cpu", "max", "-smp", "8", "-m", "2048", "-display", "none", "-nic", "none"],
+                        "-cpu", os.environ["QEMU_CPU"], "-smp", "8", "-m", "2048", "-display", "none", "-nic", "none"],
                        check=True, timeout=15)
         subprocess.run(["fdtput", "-p", "-t", "s", dtb, "/aliases", "bootdevice", "/virtio_mmio@a000000"], check=True)
         cmd += ["-dtb", dtb]

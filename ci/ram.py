@@ -38,7 +38,7 @@ def check_layouts(stock, tables):
 def prepare_vm():
     dtb = Path("work/ram.dtb")
     subprocess.run(["qemu-system-aarch64", "-machine", f"virt,gic-version=3,dumpdtb={dtb}",
-                    "-cpu", "max", "-smp", "2", "-m", "4096", "-display", "none", "-nic", "none"],
+                    "-cpu", os.environ["QEMU_CPU"], "-smp", "2", "-m", "4096", "-display", "none", "-nic", "none"],
                    check=True)
     # No SoC devices or executable firmware. The base tree requests dynamic
     # allocations only. Do not transfer a phone's physical addresses to virt.
