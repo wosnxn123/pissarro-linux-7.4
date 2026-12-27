@@ -24,9 +24,18 @@ compile_tree() {
 }
 
 compile_tree "$dts/mediatek/pissarro.dts" dist/pissarro.dtbo
-for board in pissarro pissarro-k16-38-0e-0b; do
+for board in pissarro pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b; do
     flags=()
-    if [[ $board != pissarro ]]; then flags=(-DPISSARRO_PANEL_K16_38_0E_0B); fi
+    case $board in
+        pissarro-k16-38-0c-0a)
+            flags=(-DPISSARRO_PANEL_K16_38_0C_0A)
+            active=panel1@0 inactive=panel2@1
+            compatible='k16_38_0c_0a_dsc_vdo,lcm' ;;
+        pissarro-k16-38-0e-0b)
+            flags=(-DPISSARRO_PANEL_K16_38_0E_0B)
+            active=panel2@1 inactive=panel1@0
+            compatible='k16_38_0e_0b_dsc_vdo,lcm' ;;
+    esac
     compile_tree port/mt6877/pissarro.dts "dist/$board-base.dtb" "${flags[@]}"
     tree="dist/$board.dtb"
     fdtoverlay -i "dist/$board-base.dtb" -o "$tree" dist/pissarro.dtbo
@@ -48,9 +57,12 @@ for board in pissarro pissarro-k16-38-0e-0b; do
     if [[ $board == pissarro ]]; then
         expect s /dsi@14013000 compatible mediatek,dsi0
     else
-        expect s /dsi@14013000/panel1@0 status disabled
-        expect s /dsi@14013000/panel2@1 compatible 'k16_38_0e_0b_dsc_vdo,lcm'
-        fdtget -t i "$tree" /dsi@14013000/panel2@1 vci-supply
+        expect s /dsi@14013000 compatible 'mediatek,dsi0 mediatek,mt6877-dsi'
+        expect s "/dsi@14013000/$inactive" status disabled
+        expect s "/dsi@14013000/$active" status okay
+        expect s "/dsi@14013000/$active" compatible "$compatible"
+        rail=$(fdtget -t i "$tree" /pwrap@10026000/mt6359-pmic/regulators/ldo_vibr phandle)
+        expect i "/dsi@14013000/$active" vci-supply "$rail"
         expect s /m4u@14016000 compatible mediatek,mt6877-iommu-mm
     fi
     echo "$board: Rely overlay applied, board bindings present"

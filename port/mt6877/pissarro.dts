@@ -3,6 +3,12 @@
 #include "mediatek/mt6877.dts"
 #include <dt-bindings/input/linux-event-codes.h>
 
+#if defined(PISSARRO_PANEL_K16_38_0C_0A) && defined(PISSARRO_PANEL_K16_38_0E_0B)
+#error Select only the panel actually fitted to the handset
+#elif defined(PISSARRO_PANEL_K16_38_0C_0A) || defined(PISSARRO_PANEL_K16_38_0E_0B)
+#define PISSARRO_K16_DISPLAY
+#endif
+
 / {
 	model = "Xiaomi Redmi Note 11 Pro (pissarro)";
 	compatible = "xiaomi,pissarro", "mediatek,mt6877", "mediatek,MT6877";
@@ -83,7 +89,7 @@
 		ldo_vufs { regulator-always-on; };
 		ldo_va09 { regulator-always-on; };
 		vusb: ldo_vusb { regulator-boot-on; };
-#ifdef PISSARRO_PANEL_K16_38_0E_0B
+#ifdef PISSARRO_K16_DISPLAY
 		vibr: ldo_vibr {
 			regulator-min-microvolt = <3000000>;
 			regulator-max-microvolt = <3000000>;

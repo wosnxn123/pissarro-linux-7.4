@@ -43,6 +43,6 @@ for kernel in dist/Image-lk.gz work/aligned; do
         -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio \
         -append 'console=ttyAMA0 panic=1 oops=panic' | tee "$log"
     grep -F 'PASS: Pissarro kernel VM smoke' "$log"
-    if grep -E 'Kernel panic|WARNING: CPU:|BUG: |Oops:' "$log"; then exit 1; fi
+    if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
 done
 (cd dist && sha256sum Image*.gz *.dtb *.dtbo kernel.config kernel.release sources > SHA256SUMS)

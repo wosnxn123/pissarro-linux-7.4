@@ -21,7 +21,7 @@ static void ashmem(void)
 	struct ashmem_pin range = { .len = 4096 };
 	char name[ASHMEM_NAME_LEN] = {};
 	int fd = open("/dev/ashmem", O_RDWR | O_CLOEXEC);
-	char *a, *b;
+	char *a, *b, *copy;
 
 	REQUIRE(fd >= 0);
 	REQUIRE(ioctl(fd, ASHMEM_SET_NAME, "pissarro-test") == 0);
@@ -31,6 +31,12 @@ static void ashmem(void)
 	a = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	REQUIRE(a != MAP_FAILED);
 	a[4101] = 42;
+	copy = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 4096);
+	REQUIRE(copy != MAP_FAILED && copy[5] == 42);
+	copy[5] = 7;
+	REQUIRE(a[4101] == 42 && copy[5] == 7);
+	munmap(copy, 4096);
+	REQUIRE(mmap(NULL, 8192, PROT_READ, MAP_SHARED, fd, 4096) == MAP_FAILED && errno == EINVAL);
 	REQUIRE(ioctl(fd, ASHMEM_SET_SIZE, 4096UL) < 0 && errno == EINVAL);
 	REQUIRE(ioctl(fd, ASHMEM_UNPIN, &range) == 0);
 	REQUIRE(ioctl(fd, ASHMEM_GET_PIN_STATUS, &range) == ASHMEM_IS_UNPINNED);
@@ -42,7 +48,10 @@ static void ashmem(void)
 	b = mmap(NULL, 8192, PROT_READ, MAP_SHARED, fd, 0);
 	REQUIRE(b != MAP_FAILED && b[4101] == 42);
 	REQUIRE(mprotect(b, 8192, PROT_WRITE) < 0 && errno == EACCES);
+	REQUIRE(mprotect(b, 8192, PROT_EXEC) < 0 && errno == EACCES);
 	close(fd);
+	a[4101] = 43;
+	REQUIRE(b[4101] == 43);
 	munmap(a, 8192);
 	munmap(b, 8192);
 }

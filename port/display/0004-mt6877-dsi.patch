@@ -230,7 +230,7 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
  
  	if (mode->clock * bpp / dsi->lanes > 1500000)
  		return MODE_CLOCK_HIGH;
-@@ -999,30 +1064,59 @@
+@@ -999,30 +1064,60 @@
  {
  	struct mtk_dsi *dsi = host_to_dsi(host);
  	struct device *dev = host->dev;
@@ -241,7 +241,8 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
 +		const struct drm_dsc_config *dsc = device->dsc;
 +
 +		/* The DSC wrapper currently supports only the K16 PPS. */
-+		if (!of_device_is_compatible(device->dev.of_node, "k16_38_0e_0b_dsc_vdo,lcm") ||
++		if ((!of_device_is_compatible(device->dev.of_node, "k16_38_0c_0a_dsc_vdo,lcm") &&
++		     !of_device_is_compatible(device->dev.of_node, "k16_38_0e_0b_dsc_vdo,lcm")) ||
 +		    !dsc || device->lanes != 4 || device->format != MIPI_DSI_FMT_RGB888 ||
 +		    device->hs_rate != 1100000000 || dsc->pic_width != 1080 ||
 +		    dsc->pic_height != 2400 || dsc->slice_count != 2 ||
@@ -302,7 +303,7 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
  		return ret;
  	}
  
-@@ -1036,6 +1130,8 @@
+@@ -1036,6 +1131,8 @@
  
  	component_del(host->dev, &mtk_dsi_component_ops);
  	drm_bridge_remove(&dsi->bridge);
@@ -311,7 +312,7 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
  	return 0;
  }
  
-@@ -1144,7 +1240,16 @@
+@@ -1144,7 +1241,16 @@
  	u32 dsi_mode;
  	int ret, i;
  
@@ -328,7 +329,7 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
  	if (dsi_mode & MODE) {
  		mtk_dsi_stop(dsi);
  		ret = mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
-@@ -1257,19 +1362,29 @@
+@@ -1257,19 +1363,29 @@
  
  	platform_set_drvdata(pdev, dsi);
  
@@ -362,7 +363,7 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
  
  	return 0;
  }
-@@ -1300,6 +1415,13 @@
+@@ -1300,6 +1416,13 @@
  	.reg_shadow_dbg_off = 0x190,
  	.has_shadow_ctl = true,
  	.has_size_ctl = true,
@@ -376,7 +377,7 @@ diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_d
  };
  
  static const struct mtk_dsi_driver_data mt8186_dsi_driver_data = {
-@@ -1324,6 +1446,7 @@
+@@ -1324,6 +1447,7 @@
  	{ .compatible = "mediatek,mt2701-dsi", .data = &mt2701_dsi_driver_data },
  	{ .compatible = "mediatek,mt8167-dsi", .data = &mt2701_dsi_driver_data },
  	{ .compatible = "mediatek,mt8173-dsi", .data = &mt8173_dsi_driver_data },

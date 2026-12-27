@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6877's first two SMI arbiters serve display. Do not attach the MT8192
  * camera or video port maps. The stock encoder/ISP bindings are different. */
-#ifdef PISSARRO_PANEL_K16_38_0E_0B
+#ifdef PISSARRO_K16_DISPLAY
 &{/smi_common@14002000} {
 	compatible = "mediatek,mt6877-smi-common";
 	clocks = <&mmsys_config_clk CLK_MM_APB_BUS>, <&mmsys_config_clk CLK_MM_SMI_COMMON>,

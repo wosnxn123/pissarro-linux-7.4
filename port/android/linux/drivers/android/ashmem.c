@@ -26,6 +26,7 @@
 #include <linux/bitops.h>
 #include <linux/mutex.h>
 #include <linux/shmem_fs.h>
+#include <linux/ashmem_mmap.h>
 #include "ashmem.h"
 
 /**
@@ -33,6 +34,7 @@
  * @name:		The optional name in /proc/pid/maps
  * @unpinned_list:	The list of all ashmem areas
  * @file:		The shmem-based backing file
+ * @vm_ops:		Mapping operations supplied by shmem for this file
  * @size:		The size of the mapping, in bytes
  * @prot_mask:		The allowed protection bits, as vm_flags
  *
@@ -45,6 +47,7 @@ struct ashmem_area {
 	char name[ASHMEM_FULL_NAME_LEN];
 	struct list_head unpinned_list;
 	struct file *file;
+	const struct vm_operations_struct *vm_ops;
 	size_t size;
 	unsigned long prot_mask;
 };
@@ -359,41 +362,33 @@ static inline vm_flags_t calc_vm_may_flags(unsigned long prot)
 	       _calc_vm_trans(prot, PROT_EXEC,  VM_MAYEXEC);
 }
 
-static int ashmem_vmfile_mmap(struct file *file, struct vm_area_struct *vma)
+static int ashmem_vmfile_mmap_prepare(struct vm_area_desc *desc)
 {
-	/* do not allow to mmap ashmem backing shmem file directly */
+	/* Only /dev/ashmem may create mappings of the backing file. */
 	return -EPERM;
 }
 
-static int ashmem_mmap(struct file *file, struct vm_area_struct *vma)
+static int ashmem_mmap_prepare(struct vm_area_desc *desc)
 {
 	static struct file_operations vmfile_fops;
-	struct ashmem_area *asma = file->private_data;
+	struct ashmem_area *asma = desc->file->private_data;
 	int ret = 0;
 
 	mutex_lock(&ashmem_mutex);
-
-	/* user needs to SET_SIZE before mapping */
-	if (!asma->size) {
+	if (!asma->size || vma_desc_size(desc) > PAGE_ALIGN(asma->size) ||
+	    desc->pgoff > (PAGE_ALIGN(asma->size) - vma_desc_size(desc)) >> PAGE_SHIFT) {
 		ret = -EINVAL;
 		goto out;
 	}
 
-	/* requested mapping size larger than object size */
-	if (vma->vm_end - vma->vm_start > PAGE_ALIGN(asma->size)) {
-		ret = -EINVAL;
-		goto out;
-	}
-
-	/* requested protection bits must match our allowed protection mask */
-	if ((vma->vm_flags & ~calc_vm_prot_bits(asma->prot_mask, 0)) &
-	    calc_vm_prot_bits(PROT_MASK, 0)) {
+	/* SET_PROT_MASK may have raced the initial do_mmap permission check. */
+	if (vma_flags_to_legacy(desc->vma_flags) & calc_vm_may_flags(~asma->prot_mask)) {
 		ret = -EPERM;
 		goto out;
 	}
-	vm_flags_clear(vma, calc_vm_may_flags(~asma->prot_mask));
 
 	if (!asma->file) {
+		struct vm_area_desc backing = *desc;
 		char *name = ASHMEM_NAME_DEF;
 		struct file *vmfile;
 		struct inode *inode;
@@ -402,11 +397,19 @@ static int ashmem_mmap(struct file *file, struct vm_area_struct *vma)
 			name = asma->name;
 
 		/* ... and allocate the backing shmem file */
-		vmfile = shmem_file_setup(name, asma->size, vma->flags);
+		vmfile = shmem_file_setup(name, asma->size, desc->vma_flags);
 		if (IS_ERR(vmfile)) {
 			ret = PTR_ERR(vmfile);
 			goto out;
 		}
+		/* Use the actual file for both shared faults and private CoW. */
+		backing.file = backing.vm_file = vmfile;
+		ret = vfs_mmap_prepare(vmfile, &backing);
+		if (ret) {
+			fput(vmfile);
+			goto out;
+		}
+		asma->vm_ops = backing.vm_ops;
 		vmfile->f_mode |= FMODE_LSEEK;
 		inode = file_inode(vmfile);
 		lockdep_set_class(&inode->i_rwsem, &backing_shmem_inode_class);
@@ -417,33 +420,15 @@ static int ashmem_mmap(struct file *file, struct vm_area_struct *vma)
 		 * asma permission checks. Have to override get_unmapped_area
 		 * as well to prevent VM_BUG_ON check for f_ops modification.
 		 */
-		if (!vmfile_fops.mmap) {
+		if (!vmfile_fops.mmap_prepare) {
 			vmfile_fops = *vmfile->f_op;
-			vmfile_fops.mmap_prepare = NULL;
-			vmfile_fops.mmap = ashmem_vmfile_mmap;
+			vmfile_fops.mmap_prepare = ashmem_vmfile_mmap_prepare;
 			vmfile_fops.get_unmapped_area = mm_get_unmapped_area;
 		}
 		vmfile->f_op = &vmfile_fops;
 	}
-	get_file(asma->file);
-
-	/*
-	 * XXX - Reworked to use shmem_zero_setup() instead of
-	 * shmem_set_file while we're in staging. -jstultz
-	 */
-	if (vma->vm_flags & VM_SHARED) {
-		ret = shmem_zero_setup(vma);
-		if (ret) {
-			fput(asma->file);
-			goto out;
-		}
-	} else {
-		vma_set_anonymous(vma);
-	}
-
-	vma_set_file(vma, asma->file);
-	/* XXX: merge this with the get_file() above if possible */
-	fput(asma->file);
+	desc->vm_file = get_file(asma->file);
+	desc->vm_ops = asma->vm_ops;
 
 out:
 	mutex_unlock(&ashmem_mutex);
@@ -544,16 +529,14 @@ static int set_prot_mask(struct ashmem_area *asma, unsigned long prot)
 
 	mutex_lock(&ashmem_mutex);
 
-	/* the user can only remove, not add, protection bits */
-	if ((asma->prot_mask & prot) != prot) {
-		ret = -EINVAL;
-		goto out;
-	}
-
-	/* does the application expect PROT_READ to imply PROT_EXEC? */
 	if ((prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC))
 		prot |= PROT_EXEC;
 
+	/* Check the effective mask, including any implicit execute bit. */
+	if (prot & ~asma->prot_mask) {
+		ret = -EINVAL;
+		goto out;
+	}
 	asma->prot_mask = prot;
 
 out:
@@ -570,7 +553,7 @@ static int set_name(struct ashmem_area *asma, void __user *name)
 	/*
 	 * Holding the ashmem_mutex while doing a copy_from_user might cause
 	 * an data abort which would try to access mmap_lock. If another
-	 * thread has invoked ashmem_mmap then it will be holding the
+	 * thread has invoked ashmem_mmap_prepare then it will be holding the
 	 * semaphore and will be waiting for ashmem_mutex, there by leading to
 	 * deadlock. We'll release the mutex and take the name to a local
 	 * variable that does not need protection and later copy the local
@@ -820,7 +803,7 @@ out_unlock:
 
 static int get_file_id(struct ashmem_area *asma, unsigned long *ino_ptr)
 {
-	/* Lock around our check to avoid racing with ashmem_mmap(). */
+	/* Lock around our check to avoid racing with ashmem_mmap_prepare(). */
 	mutex_lock(&ashmem_mutex);
 	if (!asma->file) {
 		mutex_unlock(&ashmem_mutex);
@@ -941,7 +924,7 @@ static const struct file_operations ashmem_fops = {
 	.release = ashmem_release,
 	.read_iter = ashmem_read_iter,
 	.llseek = ashmem_llseek,
-	.mmap = ashmem_mmap,
+	.mmap_prepare = ashmem_mmap_prepare,
 	.unlocked_ioctl = ashmem_ioctl,
 #ifdef CONFIG_COMPAT
 	.compat_ioctl = compat_ashmem_ioctl,
@@ -950,6 +933,23 @@ static const struct file_operations ashmem_fops = {
 	.show_fdinfo = ashmem_show_fdinfo,
 #endif
 };
+
+int ashmem_check_mmap(struct file *file, vma_flags_t *flags)
+{
+	struct ashmem_area *asma;
+	unsigned long mask;
+
+	if (file->f_op != &ashmem_fops)
+		return 0;
+	asma = file->private_data;
+	mutex_lock(&ashmem_mutex);
+	mask = asma->prot_mask;
+	mutex_unlock(&ashmem_mutex);
+	if (vma_flags_to_legacy(*flags) & calc_vm_prot_bits(PROT_MASK & ~mask, 0))
+		return -EPERM;
+	vma_flags_clear_word(flags, calc_vm_may_flags(~mask));
+	return 0;
+}
 
 static struct miscdevice ashmem_misc = {
 	.minor = MISC_DYNAMIC_MINOR,

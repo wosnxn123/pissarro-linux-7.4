@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Pissarro (MT6877) k16_38_0e_0b AMOLED panel.
- *
- * This is a mainline port of the vendor panel driver found in the stock
- * 4.14 kernel (drivers/gpu/drm/panel/panel-k16-38-0e-0b-dsc-vdo.c).
- * Modes and DCS sequence adapted from Ac1d1x/pissarro-kernel 0009.
+ * Pissarro (MT6877) K16 38-0C-0A and 38-0E-0B AMOLED panels.
+ * Copyright (c) 2015 MediaTek Inc.
+ * Derived from Rely 4.14 panel-k16-38-{0c-0a,0e-0b}-dsc-vdo.c;
+ * modes and 0E-0B DCS sequence adapted from Ac1d1x/pissarro-kernel 0009.
  * A terminal bridge selects the refresh rate at modeset without adding
  * a mode_set callback to the generic drm_panel API.
  */
@@ -38,6 +37,7 @@ struct k16_panel {
 	bool prepared;
 	bool enabled;
 	bool high_refresh;
+	bool is_0c_0a;
 };
 
 static struct k16_panel *to_k16(struct drm_bridge *bridge)
@@ -118,7 +118,97 @@ static void k16_mode_set(struct drm_bridge *bridge, const struct drm_display_mod
 	to_k16(bridge)->high_refresh = drm_mode_equal(adjusted, &k16_mode_120);
 }
 
-static int k16_init(struct k16_panel *ctx)
+static void k16_send_pps(struct mipi_dsi_multi_context *seq)
+{
+	/* DSC compression enable + PPS */
+	mipi_dsi_dcs_write_seq_multi(seq, 0x9D, 0x01);
+	mipi_dsi_dcs_write_seq_multi(seq, 0x9E, 0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x60,
+				      0x04, 0x38, 0x00, 0x28, 0x02, 0x1C, 0x02, 0x1C, 0x02,
+				      0x00, 0x02, 0x0E, 0x00, 0x20, 0x03, 0xDD, 0x00, 0x07,
+				      0x00, 0x0C, 0x02, 0x77, 0x02, 0x8B, 0x18, 0x00, 0x10,
+				      0xF0, 0x03, 0x0C, 0x20, 0x00, 0x06, 0x0B, 0x0B, 0x33,
+				      0x0E, 0x1C, 0x2A, 0x38, 0x46, 0x54, 0x62, 0x69, 0x70,
+				      0x77, 0x79, 0x7B, 0x7D, 0x7E, 0x01, 0x02, 0x01, 0x00,
+				      0x09, 0x40, 0x09, 0xBE, 0x19, 0xFC, 0x19, 0xFA, 0x19,
+				      0xF8, 0x1A, 0x38, 0x1A, 0x78, 0x1A, 0xB6, 0x2A, 0xF6,
+				      0x2B, 0x34, 0x2B, 0x74, 0x3B, 0x74, 0x6B, 0xF4, 0x00);
+}
+
+/* Rely uses generic packets for vendor commands >= 0xb0 on this part. */
+static int k16_init_0c_0a(struct k16_panel *ctx)
+{
+	struct mipi_dsi_multi_context seq = { .dsi = ctx->dsi };
+
+	mipi_dsi_dcs_exit_sleep_mode_multi(&seq);
+	mipi_dsi_msleep(&seq, 20);
+
+	/* 11-bit dimming */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF0, 0x5A, 0x5A);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB2, 0x01, 0x31);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xDF, 0x09, 0x30, 0x95, 0x46, 0xE9);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF0, 0xA5, 0xA5);
+
+	k16_send_pps(&seq);
+
+	/* Level 2 access, refresh selection and panel voltages */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF0, 0x5A, 0x5A);
+	mipi_dsi_dcs_write_var_seq_multi(&seq, 0x60, ctx->high_refresh ? 0x01 : 0x21);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF7, 0x0B);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x15, 0xF6);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF6, 0xF0);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x28, 0xF6);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF6, 0xF0);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x3B, 0xF6);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF6, 0xF0);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x0A, 0xF4);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF4, 0x98);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x11, 0xF4);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF4, 0xEE);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x18, 0xB2);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB2, 0x1C);
+
+	/* Flat gamma off */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x88, 0xB1);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB1, 0x27, 0x0D, 0xFB, 0x0F, 0xA4, 0x86, 0x01,
+					  0xFF, 0x10, 0x33, 0xFF, 0x10, 0xFF, 0x35, 0x34,
+					  0x5A, 0x0A, 0x0A, 0x0A, 0x29, 0x29, 0x29, 0x37,
+					  0x37, 0x37, 0x41, 0x41, 0x41, 0x45, 0x45, 0x45,
+					  0x1B, 0x2F, 0xDA, 0x18, 0x74, 0x80, 0x00, 0x00,
+					  0x22);
+
+	/* VINT voltage */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xFC, 0x5A, 0x5A);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x11, 0xFE);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xFE, 0x00);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xFC, 0xA5, 0xA5);
+
+	/* 32-frame dimming and ELVSS */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x0D, 0xB2);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB2, 0x20);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x0C, 0xB2);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB2, 0x30);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF7, 0x0B);
+
+	/* ESD settings */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xFC, 0x5A, 0x5A);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xE1, 0x9B);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x05, 0xE1);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xE1, 0xF9, 0xFC);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xED, 0x01, 0x01);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xB0, 0x00, 0x06, 0xF4);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF4, 0x1F);
+
+	/* Leave factory command pages before enabling display */
+	mipi_dsi_generic_write_seq_multi(&seq, 0xF0, 0xA5, 0xA5);
+	mipi_dsi_generic_write_seq_multi(&seq, 0xFC, 0xA5, 0xA5);
+	mipi_dsi_dcs_write_seq_multi(&seq, 0x53, 0x20);
+	mipi_dsi_dcs_write_seq_multi(&seq, 0x51, 0x00, 0x00);
+	mipi_dsi_msleep(&seq, 100);
+	mipi_dsi_dcs_write_seq_multi(&seq, 0x29, 0x00);
+	return seq.accum_err;
+}
+
+static int k16_init_0e_0b(struct k16_panel *ctx)
 {
 	struct mipi_dsi_multi_context seq = { .dsi = ctx->dsi };
 
@@ -149,18 +239,7 @@ static int k16_init(struct k16_panel *ctx)
 	mipi_dsi_dcs_write_seq_multi(&seq, 0xB2, 0x01, 0x30);
 	mipi_dsi_dcs_write_seq_multi(&seq, 0xF1, 0xA5, 0xA5, 0xA5, 0xA5);
 
-	/* DSC compression enable + PPS */
-	mipi_dsi_dcs_write_seq_multi(&seq, 0x9D, 0x01);
-	mipi_dsi_dcs_write_seq_multi(&seq, 0x9E, 0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x60,
-				      0x04, 0x38, 0x00, 0x28, 0x02, 0x1C, 0x02, 0x1C, 0x02,
-				      0x00, 0x02, 0x0E, 0x00, 0x20, 0x03, 0xDD, 0x00, 0x07,
-				      0x00, 0x0C, 0x02, 0x77, 0x02, 0x8B, 0x18, 0x00, 0x10,
-				      0xF0, 0x03, 0x0C, 0x20, 0x00, 0x06, 0x0B, 0x0B, 0x33,
-				      0x0E, 0x1C, 0x2A, 0x38, 0x46, 0x54, 0x62, 0x69, 0x70,
-				      0x77, 0x79, 0x7B, 0x7D, 0x7E, 0x01, 0x02, 0x01, 0x00,
-				      0x09, 0x40, 0x09, 0xBE, 0x19, 0xFC, 0x19, 0xFA, 0x19,
-				      0xF8, 0x1A, 0x38, 0x1A, 0x78, 0x1A, 0xB6, 0x2A, 0xF6,
-				      0x2B, 0x34, 0x2B, 0x74, 0x3B, 0x74, 0x6B, 0xF4, 0x00);
+	k16_send_pps(&seq);
 
 	/* Err FG setting */
 	mipi_dsi_dcs_write_seq_multi(&seq, 0xF1, 0x5A, 0x5A, 0x5A, 0x5A);
@@ -257,7 +336,7 @@ static int k16_prepare(struct k16_panel *ctx)
 	gpiod_set_value_cansleep(ctx->reset, 1);
 	msleep(12);
 
-	ret = k16_init(ctx);
+	ret = ctx->is_0c_0a ? k16_init_0c_0a(ctx) : k16_init_0e_0b(ctx);
 	if (ret)
 		goto power_off;
 
@@ -372,6 +451,7 @@ static int k16_probe(struct mipi_dsi_device *dsi)
 		return PTR_ERR(ctx);
 
 	ctx->dsi = dsi;
+	ctx->is_0c_0a = of_device_is_compatible(dev->of_node, "k16_38_0c_0a_dsc_vdo,lcm");
 	mutex_init(&ctx->lock);
 	ctx->bridge.of_node = dev->of_node;
 	ctx->bridge.type = DRM_MODE_CONNECTOR_DSI;
@@ -438,6 +518,7 @@ static void k16_remove(struct mipi_dsi_device *dsi)
 }
 
 static const struct of_device_id k16_of_ids[] = {
+	{ .compatible = "k16_38_0c_0a_dsc_vdo,lcm" },
 	{ .compatible = "k16_38_0e_0b_dsc_vdo,lcm" },
 	{ }
 };

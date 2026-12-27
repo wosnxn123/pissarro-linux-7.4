@@ -1,0 +1,31 @@
+Subject: [PATCH] mm: apply ashmem protections alongside memfd seals
+
+A shmem-backed VMA is MM-managed. Set the ceiling on future mprotect
+permissions before the VM accounts for writable mappings. Leave core
+mmap validation and the memfd seal checks intact.
+
+diff --git a/mm/mmap.c b/mm/mmap.c
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -27,6 +27,7 @@
+ #include <linux/security.h>
+ #include <linux/hugetlb.h>
+ #include <linux/shmem_fs.h>
++#include <linux/ashmem_mmap.h>
+ #include <linux/profile.h>
+ #include <linux/export.h>
+ #include <linux/mount.h>
+@@ -499,6 +500,13 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
+ 		err = memfd_check_seals_mmap(file, &vma_flags);
+ 		if (err)
+ 			return (unsigned long)err;
++#ifdef CONFIG_ASHMEM
++		if (unlikely(S_ISCHR(inode->i_mode))) {
++			err = ashmem_check_mmap(file, &vma_flags);
++			if (err)
++				return (unsigned long)err;
++		}
++#endif
+ 	} else {
+ 		switch (flags & MAP_TYPE) {
+ 		case MAP_SHARED:

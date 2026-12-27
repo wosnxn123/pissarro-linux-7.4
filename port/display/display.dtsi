@@ -16,7 +16,7 @@
 &disp_ovl0_2l { status = "disabled"; };
 &disp_ovl1_2l { status = "disabled"; };
 
-#ifdef PISSARRO_PANEL_K16_38_0E_0B
+#ifdef PISSARRO_K16_DISPLAY
 / {
 	aliases {
 		ccorr0 = &disp_ccorr1;
@@ -68,16 +68,29 @@
 
 	/* The stock overlay describes two mutually exclusive panels. */
 	panel1@0 {
+		compatible = "k16_38_0c_0a_dsc_vdo,lcm";
 		reg = <0>;
+#ifdef PISSARRO_PANEL_K16_38_0C_0A
+		status = "okay";
+		vci-supply = <&vibr>;
+		vddi-enable-gpios = <&pio 108 0>;
+		reset-gpios = <&pio 40 0>;
+#else
 		status = "disabled";
+#endif
 	};
 
 	panel2@1 {
 		compatible = "k16_38_0e_0b_dsc_vdo,lcm";
 		reg = <1>;
+#ifdef PISSARRO_PANEL_K16_38_0E_0B
+		status = "okay";
 		vci-supply = <&vibr>;
 		vddi-enable-gpios = <&pio 108 0>;
 		reset-gpios = <&pio 40 0>;
+#else
+		status = "disabled";
+#endif
 	};
 };
 #else

@@ -1,4 +1,4 @@
-Subject: [PATCH] drm/panel: select Xiaomi K16 38-0E-0B support
+Subject: [PATCH] drm/panel: select Xiaomi K16 AMOLED support
 
 Use the existing terminal bridge mode_set operation for refresh selection
 instead of adding a panel callback and changing every panel bridge.
@@ -11,13 +11,13 @@ diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
  	  This display is used in the Samsung Galaxy Ace 2 GT-I8160 (Codina).
  
 +config DRM_PANEL_XIAOMI_K16
-+	tristate "Xiaomi K16 38-0E-0B AMOLED DSI panel"
++	tristate "Xiaomi K16 AMOLED DSI panel"
 +	depends on OF && GPIOLIB && REGULATOR
 +	depends on DRM_MIPI_DSI && DRM_BRIDGE
 +	depends on BACKLIGHT_CLASS_DEVICE
 +	help
-+	  Enable the 1080x2400 DSC panel fitted to some Xiaomi pissarro
-+	  handsets. Enable only for the 38-0E-0B panel variant.
++	  Enable the 1080x2400 DSC panels fitted to Xiaomi pissarro.
++	  Select either 38-0C-0A or 38-0E-0B in the board device tree.
 +
  config DRM_PANEL_XINPENG_XPP055C272
  	tristate "Xinpeng XPP055C272 panel driver"
