@@ -355,22 +355,16 @@ Subject: [PATCH] gen4m: separate SOC5 normal firmware protocol from factory test
  	{
 --- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_init.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_init.c
-@@ -186,12 +186,14 @@
+@@ -186,7 +186,7 @@
  #define CFG_EEPRM_FILENAME    "EEPROM"
  #define FILE_NAME_MAX     64
  
-+#if CFG_SUPPORT_QA_TOOL
- #if (CFG_EFUSE_BUFFER_MODE_DELAY_CAL == 1)
+-#if (CFG_EFUSE_BUFFER_MODE_DELAY_CAL == 1)
++#if CFG_SUPPORT_QA_TOOL && CFG_EFUSE_BUFFER_MODE_DELAY_CAL
  static uint8_t *apucEepromName[] = {
  	(uint8_t *) CFG_EEPRM_FILENAME "_MT",
  	NULL
- };
- #endif
-+#endif /* CFG_SUPPORT_QA_TOOL */
- 
- /* For running on X86 UT environment */
- #if defined(UT_TEST_MODE) && defined(CFG_BUILD_X86_PLATFORM)
-@@ -4026,6 +4028,7 @@
+@@ -4026,6 +4026,7 @@
  }
  
  
@@ -378,7 +372,7 @@ Subject: [PATCH] gen4m: separate SOC5 normal firmware protocol from factory test
  /*----------------------------------------------------------------------------*/
  /*!
   * \brief this function send buffer bin EEPROB_MTxxxx.bin to FW.
-@@ -4301,6 +4304,7 @@
+@@ -4301,6 +4302,7 @@
  
  	return retWlanStat;
  }
