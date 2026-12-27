@@ -9,3 +9,4 @@ obj-y += tee/tee_core.o tee/tee_shm.o tee/tee_shm_pool.o tee/tee_client_api.o
 obj-y += tee/soter/core.o tee/soter/call.o
 obj-y += tz_driver/teei_client_transfer_data.o tz_driver/teei_fp.o tz_driver/teei_keymaster.o
 obj-y += tz_vfs/vfsFun.o tz_vfs/fp_vendor.o teei_fp/fp_func.o ut_keymaster/ut_keymaster.o
+obj-$(CONFIG_MT6877_FINGERPRINT) += pissarro_fp.o

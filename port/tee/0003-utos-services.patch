@@ -461,7 +461,7 @@ diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_client_transfer_data.
 +		goto release;
 +
 +	/* Recheck the header in the exact bytes that the TA will consume. */
-+	if (uuid == &uuid_fp) {
++	if (command == UTOS_FP_COMMAND) {
 +		header = sharedmem.buffer;
 +		if (size < sizeof(*header) ||
 +		    header->data_len != size - sizeof(*header))
@@ -511,7 +511,7 @@ diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_client_transfer_data.
 diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c b/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c
 --- a/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c
 +++ b/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c
-@@ -4,47 +4,29 @@
+@@ -4,47 +4,31 @@
   * All Rights Reserved.
   *
   */
@@ -529,16 +529,20 @@ diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c b/drivers/misc/m
 +#include <teei_fp.h>
 +#include "../teei_fp/fp_func.h"
 +
- struct TEEC_UUID uuid_fp = { 0x7778c03f, 0xc30c, 0x4dd0,
- { 0xa3, 0x19, 0xea, 0x29, 0x64, 0x3d, 0x4d, 0x4b } };
+-struct TEEC_UUID uuid_fp = { 0x7778c03f, 0xc30c, 0x4dd0,
+-{ 0xa3, 0x19, 0xea, 0x29, 0x64, 0x3d, 0x4d, 0x4b } };
++struct TEEC_UUID *utos_fp_ta;
 +
  int send_fp_command(void *buffer, unsigned long size)
  {
 -	int ret = 0;
++	struct TEEC_UUID *uuid = READ_ONCE(utos_fp_ta);
 +	struct TEEC_Context context;
 +	int ret;
  
 -	IMSG_INFO("TEEI start %s\n", __func__);
++	if (!uuid)
++		return -ENODEV;
 +	if (!buffer || size < sizeof(struct ut_fp_header) ||
 +	    size > MICROTRUST_FP_SIZE)
 +		return -EINVAL;
@@ -559,7 +563,8 @@ diff --git a/drivers/misc/mediatek/teei/400/tz_driver/teei_fp.c b/drivers/misc/m
 -		}
 -		context_initialized = 1;
 -	}
- 	ret = ut_pf_gp_transfer_user_data(&context, &uuid_fp, 1, buffer, size);
+-	ret = ut_pf_gp_transfer_user_data(&context, &uuid_fp, 1, buffer, size);
++	ret = ut_pf_gp_transfer_user_data(&context, uuid, UTOS_FP_COMMAND, buffer, size);
 -	if (ret) {
 -		IMSG_ERROR("Failed to transfer data,err: %x", ret);
 -		goto release_2;
@@ -1083,7 +1088,7 @@ diff --git a/drivers/misc/mediatek/teei/400/tz_vfs/vfsFun.c b/drivers/misc/media
 -		ret = copy_to_user((void *)arg, &uuid_fp,
 -					sizeof(struct TEEC_UUID));
 -		break;
-+		return copy_to_user(out, &uuid_fp, sizeof(uuid_fp)) ? -EFAULT : 0;
++		return utos_fp_copy_uuid(out);
  	default:
  		return -EINVAL;
  	}

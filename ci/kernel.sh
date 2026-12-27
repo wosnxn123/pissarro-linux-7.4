@@ -38,7 +38,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     PM COMMON_CLK_MT6877_AUDSYS SND_SOC_MT6877 SND_SOC_MT6359 SND_SOC_MT6359_ACCDET \
     MEDIATEK_MT6359_AUXADC SND_DYNAMIC_MINORS SND_JACK_INPUT_DEV SND_PCM SND_TIMER SND_PCM_TIMER \
     ZONE_DMA RPMB MICROTRUST_TEE_SUPPORT MICROTRUST_TZ_DRIVER MICROTRUST_VFS_DRIVER \
-    MICROTRUST_FP_DRIVER MICROTRUST_KEYMASTER_DRIVER \
+    MICROTRUST_FP_DRIVER MICROTRUST_KEYMASTER_DRIVER SPI SPI_MASTER SPI_MT65XX MT6877_FINGERPRINT \
     MTK_IOMMU RUST ANDROID_BINDER_IPC_RUST BOOT_CONFIG SECURITY_SELINUX TRACEPOINTS EVENT_TRACING \
     CGROUP_FREEZER ANDROID_FREEZER_MOUNTPOINT \
     SECCOMP BPF_SYSCALL CGROUPS CPUSETS_V1 MEMCG_V1 UCLAMP_TASK_GROUP ANDROID_SCHEDTUNE FS_ENCRYPTION \
@@ -84,7 +84,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
     drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \
-    drivers/misc/mediatek/teei/400/ drivers/misc/rpmb-core.o drivers/ufs/core/ufs-rpmb.o \
+    drivers/spi/spi-mt65xx.o drivers/misc/mediatek/teei/400/ drivers/misc/rpmb-core.o drivers/ufs/core/ufs-rpmb.o \
     drivers/misc/mediatek/btif/ drivers/misc/mediatek/connectivity/ \
     drivers/gpu/drm/mediatek/ drivers/gpu/drm/vkms/ drivers/gpu/drm/panel/ drivers/gpu/arm/bifrost/
 echo '::endgroup::'

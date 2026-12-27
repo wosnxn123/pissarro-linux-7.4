@@ -25,4 +25,13 @@ config MICROTRUST_FP_DRIVER
 
 config MICROTRUST_KEYMASTER_DRIVER
 	def_bool y
+
+config MT6877_FINGERPRINT
+	bool "Xiaomi K16 side fingerprint sensor"
+	depends on SPI_MT65XX=y && INPUT=y && GPIOLIB && REGULATOR_MT6360=y
+	depends on MT6877_CONNECTIVITY && PM_SLEEP
+	help
+	  Identify the SPI5 sensor before exposing either the FPC sysfs
+	  interface or the Goodix event device. Fingerprint operations and
+	  storage remain in Microtrust, using the matching trusted application.
 endif

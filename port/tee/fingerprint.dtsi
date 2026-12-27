@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* The Rely/Xiaomi overlay supplies fingerprint@0 on SPI5 for both vendors. */
+/ {
+	aliases {
+		spi5 = &spi5;
+	};
+};
+
+/* Rely enables all eight controllers even when no client is attached.
+ * Leave unused buses and the independent SPI1 secure element to firmware.
+ */
+&spi0 { status = "disabled"; };
+&spi1 { status = "disabled"; };
+&spi2 { status = "disabled"; };
+&spi3 { status = "disabled"; };
+&spi4 { status = "disabled"; };
+&spi6 { status = "disabled"; };
+&spi7 { status = "disabled"; };
+
+&pio {
+	fp_spi5: fp-spi5 {
+		pins-spi {
+			pinmux = <PINMUX_GPIO98__FUNC_SPI5_CLK>,
+				 <PINMUX_GPIO99__FUNC_SPI5_CSB>,
+				 <PINMUX_GPIO100__FUNC_SPI5_MI>,
+				 <PINMUX_GPIO101__FUNC_SPI5_MO>;
+			input-enable;
+			bias-disable;
+		};
+		pins-eint {
+			pinmux = <PINMUX_GPIO22__FUNC_GPIO22>;
+			input-enable;
+			input-schmitt-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+&spi5 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&fp_spi5>;
+	status = "okay";
+
+	/* The old vfp-supply references a 4.14-only regulator container.
+	 * Use the same physical LDO1 on the upstream MT6360 MFD instead.
+	 */
+	fingerprint@0 {
+		reg = <0>;
+		status = "disabled";
+		avdd-supply = <&fp_vdd>;
+		reset-gpios = <&pio 21 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&pio 22 GPIO_ACTIVE_HIGH>;
+		interrupts-extended = <&pio 22 IRQ_TYPE_EDGE_RISING>;
+		wakeup-source;
+	};
+};

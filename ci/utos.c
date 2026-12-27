@@ -12,6 +12,11 @@
 #endif
 #include <tee.h>
 #include <utos_protocol.h>
+#include <k16_fp_protocol.h>
+
+_Static_assert(GF_INIT == 0x80016700U && GF_ENABLE_SPI_CLK == 0x40046705U &&
+	       GF_GET_FW_INFO == 0x8001670bU && GF_CHIP_INFO == 0x4008670dU &&
+	       GF_NAV_EVENT == 0x4004670eU, "K16 fingerprint ioctl layout changed");
 
 _Static_assert(sizeof(struct init_param) == 1000 && offsetof(struct init_param, uuid_count) == 992,
 	       "teei_config array padding");
@@ -34,6 +39,7 @@ int main(void)
 		"/sys/class/misc/teei_client", "/sys/class/misc/teei_config",
 		"/sys/class/misc/rpmb0", "/sys/class/isee_tee", "/sys/class/tz_vfs",
 		"/sys/class/ut_keymaster", "/sys/class/teei_fp",
+		"/sys/class/misc/goodix_fp", "/sys/bus/platform/devices/fingerprint/irq",
 	};
 	struct init_param p = { .uuid_count = MAX_DRV_UUIDS };
 
@@ -64,6 +70,17 @@ int main(void)
 	REQUIRE(utos_valid_transfer(6, 47 * 512, 8) && !utos_valid_transfer(6, 48 * 512, 8));
 	REQUIRE(!utos_valid_transfer(6, 0, 8) && !utos_valid_transfer(6, 513, 8));
 	REQUIRE(!utos_valid_transfer(1, 512, 8));
+	/* All sensor revisions accepted by Rely share SPI5 CS0. An unknown
+	 * Goodix response alone is not evidence for an FPC part. */
+	for (unsigned int rev = 0; rev < 256; rev++) {
+		__u8 reply[4] = { rev, 0x89, 0x10, 0x25 };
+		REQUIRE(k16_goodix_id(reply) == (rev == 7 || rev == 8 || rev == 0x10));
+		reply[3] = 0;
+		REQUIRE(!k16_goodix_id(reply));
+		REQUIRE(k16_fpc_id(reply) == (rev == 0x1c || rev == 0x1f || rev == 0x18));
+	}
+	printf("%zu-bit: K16 fingerprint chip selection, ioctls and non-device isolation passed\n",
+	       sizeof(void *) * 8);
 	printf("%zu-bit: uTOS 400 daemon + GP layout, pool bounds and non-device isolation passed\n",
 	       sizeof(void *) * 8);
 	return 0;

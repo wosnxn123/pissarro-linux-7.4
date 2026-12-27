@@ -84,6 +84,11 @@
 
 			/* mt6360-regulator looks for the singular container. */
 			regulator {
+				fp_vdd: ldo1 {
+					regulator-name = "VFP";
+					regulator-min-microvolt = <3000000>;
+					regulator-max-microvolt = <3000000>;
+				};
 				tp_avdd: ldo2 {
 					regulator-name = "vtp";
 					regulator-min-microvolt = <3300000>;

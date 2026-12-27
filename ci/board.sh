@@ -192,6 +192,7 @@ THERMISTORS
     expect i "$wrap/mt6359-pmic" interrupt-parent "$pio"
     expect i "$wrap/mt6359-pmic" interrupts '122 4'
     local pmic="$wrap/mt6359-pmic" keypad
+    source port/tee/check_board.sh
     source port/nfc/check_board.sh
     source port/haptic/check_board.sh
     source port/audio/check_board.sh

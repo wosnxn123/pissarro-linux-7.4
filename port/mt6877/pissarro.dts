@@ -210,6 +210,7 @@
 #include "../audio/audio.dtsi"
 #include "../radio/radio.dtsi"
 #include "../touch/touch.dtsi"
+#include "../tee/fingerprint.dtsi"
 #include "../nfc/nfc.dtsi"
 #include "../haptic/haptic.dtsi"
 #include "../display/display.dtsi"
