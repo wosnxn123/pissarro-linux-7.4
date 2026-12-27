@@ -7,7 +7,7 @@ mkdir -p work/logs dist
 fetch() {
     local repo=$1 rev=$2 dir=$3
     shift 3
-    echo "$repo $rev" | tee -a dist/sources
+    echo "$repo $rev" | tee "work/logs/$dir.source"
     mkdir "work/$dir"
     curl --fail --location --silent --show-error "https://codeload.github.com/$repo/tar.gz/$rev" |
         tar -xz --strip-components=1 -C "work/$dir" "$@"
@@ -20,8 +20,11 @@ fetch Ac1d1x/pissarro-kernel c15a740ad948bb86dacdbc10ae5d02835bb1e06a pissarro
 fetch Rely-xcy/android_kernel_xiaomi_pissarro_rely "$rely" rely --wildcards \
     "android_kernel_xiaomi_pissarro_rely-$rely/arch/arm64/boot/dts/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/include/*" \
-    "android_kernel_xiaomi_pissarro_rely-$rely/arch/arm64/configs/pissarro_defconfig"
+    "android_kernel_xiaomi_pissarro_rely-$rely/arch/arm64/configs/pissarro_defconfig" &
+vendor_pid=$!
 fetch torvalds/linux "$linux" linux
+wait "$vendor_pid"
+cat work/logs/*.source > dist/sources
 # Keep git apply rooted at the extracted kernel, not the enclosing port repository.
 git -C work/linux init -q
 printf '%s\n' "port $GITHUB_SHA" 'android/kernel/common 2b61eb911346e930d0453e4b405b52f6c17df1f1' >> dist/sources
