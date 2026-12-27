@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6877's first two SMI arbiters serve display. Do not attach the MT8192
  * camera or video port maps. The stock encoder/ISP bindings are different. */
+/* The 4.14 pseudo clients claim whole ports, including the unused 2L
+ * overlay, and some mix multiple LARBs. Only the live pipeline owns M4U.
+ * Keep LK's nodes and phandles but do not instantiate those DMA masters.
+ */
+&ion { status = "disabled"; };
+&{/pseudo_m4u} { status = "disabled"; };
+&{/pseudo_m4u-larb0} { status = "disabled"; };
+&{/pseudo_m4u-larb1} { status = "disabled"; };
+&{/pseudo_m4u-larb2} { status = "disabled"; };
+&{/pseudo_m4u-larb4} { status = "disabled"; };
+&{/pseudo_m4u-larb7} { status = "disabled"; };
+&{/pseudo_m4u-larb9} { status = "disabled"; };
+&{/pseudo_m4u-larb11} { status = "disabled"; };
+&{/pseudo_m4u-larb13} { status = "disabled"; };
+&{/pseudo_m4u-larb14} { status = "disabled"; };
+&{/pseudo_m4u-larb16} { status = "disabled"; };
+&{/pseudo_m4u-larb17} { status = "disabled"; };
+&{/pseudo_m4u-larb18} { status = "disabled"; };
+&{/pseudo_m4u-larb19} { status = "disabled"; };
+&{/pseudo_m4u-larb20} { status = "disabled"; };
+&{/pseudo_m4u-ccu0} { status = "disabled"; };
+&{/pseudo_m4u-ccu1} { status = "disabled"; };
+&{/pseudo_m4u-misc} { status = "disabled"; };
+&disp_wdma0 { status = "disabled"; };
+&{/dvs@1b100000} { status = "disabled"; };
+&{/dvp@1b100800} { status = "disabled"; };
+&vcu { status = "disabled"; };
+&{/vdec@16000000} { status = "disabled"; };
+&{/venc@17000000} { status = "disabled"; };
+&{/jpgenc@17030000} { status = "disabled"; };
+&pda { status = "disabled"; };
+
 #ifdef PISSARRO_K16_DISPLAY
 &{/smi_common@14002000} {
 	compatible = "mediatek,mt6877-smi-common";
@@ -26,7 +58,9 @@
 	clocks = <&mmsys_config_clk CLK_MM_SMI_IOMMU>;
 	clock-names = "bclk";
 };
-
+#else
+&disp_rdma0 { status = "disabled"; };
+&disp_postmask0 { status = "disabled"; };
 #endif
 
 /* SCPSYS also provides audio on boards without the selected display. */

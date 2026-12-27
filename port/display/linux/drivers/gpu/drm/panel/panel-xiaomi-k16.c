@@ -17,6 +17,7 @@
 #include <linux/of.h>
 #include <linux/of_graph.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mt6877-k16.h>
 #include <linux/string.h>
 
 #include <drm/display/drm_dsc.h>
@@ -27,8 +28,6 @@
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include "k16-modes.h"
-
-#include "panel-xiaomi-k16-lk.h"
 
 struct k16_panel {
 	struct drm_bridge bridge;
@@ -439,7 +438,7 @@ static bool k16_selected(struct mipi_dsi_device *dsi, bool is_0c_0a)
 	bool automatic = of_property_read_bool(host, "xiaomi,lk-panel-selection");
 	const unsigned char *tag;
 	const char *name;
-	u32 found;
+	u32 found, inited;
 	int len;
 
 	if (automatic) {
@@ -464,7 +463,8 @@ static bool k16_selected(struct mipi_dsi_device *dsi, bool is_0c_0a)
 	if (of_property_read_u32(of_chosen, "atag,videolfb-islcmfound", &found) || found != 1)
 		return false;
 	name = of_get_property(of_chosen, "atag,videolfb-lcmname", &len);
-	return k16_lk_name_matches(name, len, is_0c_0a);
+	return k16_lk_split_matches(name, len, is_0c_0a, automatic,
+		!of_property_read_u32(of_chosen, "atag,videolfb-islcm_inited", &inited) && !inited);
 }
 
 static int k16_probe(struct mipi_dsi_device *dsi)

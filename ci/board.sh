@@ -219,6 +219,9 @@ THERMISTORS
     expect x /reserved-memory/reserve-memory-scp_share alloc-ranges '0 50000000 0 40000000'
     expect x /reserved-memory/reserve-memory-scp_share no-map ''
     expect x /reserved-memory/reserve-memory-adsp_share size '0 1000000'
+    # These split values are placeholders in the DTBO, not evidence of a panel.
+    expect s /chosen atag,videolfb-lcmname td4330_fhdp_dsi_cmd_auo_rt4831_drv
+    expect i /chosen atag,videolfb-islcm_inited 0
     if [[ $board == pissarro ]]; then
         expect s /dsi@14013000 compatible mediatek,dsi0
     else
@@ -250,6 +253,14 @@ panel1@0 0c-0a k16_38_0c_0a_dsc_vdo,lcm
 panel2@1 0e-0b k16_38_0e_0b_dsc_vdo,lcm
 PANELS
         expect s /m4u@14016000 compatible mediatek,mt6877-iommu-mm
+        local mm m4u
+        mm=$(fdtget -t i "$tree" /syscon@14000000 phandle)
+        m4u=$(fdtget -t i "$tree" /m4u@14016000 phandle)
+        expect s /m4u@14016000 clock-names bclk
+        expect i /m4u@14016000 clocks "$mm 21"
+        expect i /disp_ovl0@14005000 iommus "$m4u 2 $m4u 1"
+        expect i /disp_rdma0@14007000 iommus "$m4u 34"
+        expect i /disp_postmask0@1400e000 iommus "$m4u 0"
         local gpu=/mali@13000000 pd=/power-controller@10006000/power-controller mfgcfg gpu_rail pd_id
         pd_id=$(fdtget -t i "$tree" "$pd" phandle)
         mfgcfg=$(fdtget -t i "$tree" /syscon@13fbf000 phandle)
@@ -272,10 +283,38 @@ PANELS
     fi
 }
 
+# Audit all M4U clients inherited from the vendor base, not just the devices
+# handled by new drivers. Both overlay results must leave the same set active.
+check_clients() {
+    local board=$1 tree=$2 m4u node i
+    local -a nodes iommu_props status_props ids states active=()
+    m4u=$(fdtget -t i "$tree" /m4u@14016000 phandle)
+    mapfile -t nodes < <(fdtget -l "$tree" /)
+    for node in "${nodes[@]}"; do
+        iommu_props+=("/$node" iommus)
+        status_props+=("/$node" status)
+    done
+    mapfile -t ids < <(fdtget -d none -t i "$tree" "${iommu_props[@]}")
+    mapfile -t states < <(fdtget -d okay -t s "$tree" "${status_props[@]}")
+    [[ ${#ids[@]} == "${#nodes[@]}" && ${#states[@]} == "${#nodes[@]}" ]]
+    for i in "${!nodes[@]}"; do
+        if [[ ${ids[i]} == "$m4u "* && ${states[i]} =~ ^ok(ay)?$ ]]; then
+            active+=("${nodes[i]}")
+        fi
+    done
+    local expected=''
+    if [[ $board != pissarro ]]; then
+        expected='disp_ovl0@14005000 disp_rdma0@14007000 disp_postmask0@1400e000'
+    fi
+    [[ ${active[*]} == "$expected" ]] || { echo "Unexpected M4U clients: ${active[*]}" >&2; exit 1; }
+}
+
 for board in "${boards[@]}"; do
     fdtoverlay -i "work/$board-base.dtb" -o "dist/$board.dtb" dist/pissarro.dtbo
     check_board "$board" "dist/$board.dtb"
     fdtoverlay -i "work/$board-base.dtb" -o "work/$board-stock.dtb" work/stock.dtbo
     check_board "$board" "work/$board-stock.dtb"
+    check_clients "$board" "dist/$board.dtb"
+    check_clients "$board" "work/$board-stock.dtb"
     echo "$board: LK table + Rely and stock OS1.0.24.0.TKTCNXM overlays verified"
 done

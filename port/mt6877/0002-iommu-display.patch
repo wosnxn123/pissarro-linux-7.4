@@ -6,7 +6,12 @@ camera, codec or APU address windows and fault IDs into MT6877.
 diff --git a/drivers/iommu/mtk_iommu.c b/drivers/iommu/mtk_iommu.c
 --- a/drivers/iommu/mtk_iommu.c
 +++ b/drivers/iommu/mtk_iommu.c
-@@ -1831,11 +1831,9 @@ static const struct mtk_iommu_plat_data mt6877_data = {
+@@ -1827,15 +1827,13 @@
+ static const struct mtk_iommu_plat_data mt6877_data = {
+ 	.m4u_plat       = M4U_MT6877,
+-	.flags          = HAS_SUB_COMM_2BITS | OUT_ORDER_WR_EN |
++	.flags          = HAS_BCLK | HAS_SUB_COMM_2BITS | OUT_ORDER_WR_EN |
+ 			  WR_THROT_EN | IOVA_34_EN | MTK_IOMMU_TYPE_MM,
  	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
  	.banks_num      = 1,
  	.banks_enable   = {true},

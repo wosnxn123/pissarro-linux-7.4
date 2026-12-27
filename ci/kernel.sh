@@ -88,6 +88,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
 echo '::endgroup::'
 echo 'Building the complete ARM64 Image.gz'
 make_kernel Image.gz modules
+make_kernel M="$PWD/ci/scanout" MO="$PWD/work/scanout" modules
 ccache --show-stats
 cp "$out/arch/arm64/boot/Image.gz" dist/
 cp "$out/.config" dist/kernel.config

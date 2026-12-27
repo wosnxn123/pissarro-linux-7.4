@@ -1,0 +1,93 @@
+Subject: [PATCH] iommu/mediatek: preserve Pissarro LK scanout during M4U takeover
+
+--- a/drivers/iommu/mtk_iommu.c
++++ b/drivers/iommu/mtk_iommu.c
+@@ -27,7 +27,8 @@
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+-#include <linux/soc/mediatek/infracfg.h>
++#include <linux/soc/mediatek/infracfg.h>
++#include <linux/soc/mediatek/mt6877-scanout.h>
+ #include <linux/soc/mediatek/mtk_sip_svc.h>
+ #include <linux/string_choices.h>
+ #include <asm/barrier.h>
+@@ -256,7 +257,8 @@
+ struct mtk_iommu_data {
+ 	struct device			*dev;
+ 	struct clk			*bclk;
+-	phys_addr_t			protect_base; /* protect memory base */
++	phys_addr_t			protect_base; /* protect memory base */
++	const struct reserved_mem	*lk_fb;
+ 	struct mtk_iommu_suspend_reg	reg;
+ 	struct iommu_group		*m4u_group[MTK_IOMMU_GROUP_MAX];
+ 	bool                            enable_4GB;
+@@ -689,7 +691,20 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	data->share_dom = dom;
++	/* Populate the firmware surface before publishing TTBR or turning on
++	 * translation. mtk_iommu attaches the bank after domain allocation,
++	 * too late for the core's pre-attach IOMMU_RESV_DIRECT walk.
++	 */
++	if (data->lk_fb) {
++		int ret = mt6877_map_scanout(dom->iop, data->lk_fb);
++
++		if (ret) {
++			free_io_pgtable_ops(dom->iop);
++			dom->iop = NULL;
++			return ret;
++		}
++	}
++	data->share_dom = dom;
+ 
+ update_iova_region:
+ 	/* Update the iova region for this domain */
+@@ -765,7 +780,9 @@
+ 			goto err_unlock;
+ 		}
+ 		bank->m4u_dom = dom;
+-		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
++		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
++		if (data->lk_fb)
++			mtk_iommu_tlb_flush_all(data);
+ 
+ 		pm_runtime_put(m4udev);
+ 	}
+@@ -1035,7 +1052,16 @@
+ 
+ 	if ((int)regionid < 0)
+ 		return;
+-	curdom = data->plat_data->iova_region + regionid;
++	/* The first DMA client initializes the shared IOVA allocator. Report
++	 * the same occupied range for every client, independent of probe order.
++	 */
++	if (data->lk_fb) {
++		region = iommu_alloc_resv_region(data->lk_fb->base, data->lk_fb->size,
++						 IOMMU_READ, IOMMU_RESV_RESERVED, GFP_KERNEL);
++		if (region)
++			list_add_tail(&region->list, head);
++	}
++	curdom = data->plat_data->iova_region + regionid;
+ 	for (i = 0; i < data->plat_data->iova_region_nr; i++) {
+ 		resv = data->plat_data->iova_region + i;
+ 
+@@ -1308,7 +1334,16 @@
+ 	if (!data)
+ 		return -ENOMEM;
+ 	data->dev = dev;
+-	data->plat_data = of_device_get_match_data(dev);
++	data->plat_data = of_device_get_match_data(dev);
++	if (data->plat_data->m4u_plat == M4U_MT6877 &&
++	    of_machine_is_compatible("xiaomi,pissarro") && of_chosen) {
++		int len = 0;
++		const u8 *tag = of_get_property(of_chosen, "atag,videolfb", &len);
++
++		data->lk_fb = mt6877_scanout_reservation(tag, len, single_domain[0].size);
++		if (data->lk_fb)
++			dev_info(dev, "preserving LK scanout in the display domain\n");
++	}
+ 
+ 	/* Protect memory. HW will access here while translation fault.*/
+ 	protect = devm_kcalloc(dev, 2, MTK_PROTECT_PA_ALIGN, GFP_KERNEL);

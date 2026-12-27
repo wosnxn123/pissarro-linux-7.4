@@ -66,6 +66,7 @@ file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /drm_shmem_helper.ko work/out/drivers/gpu/drm/drm_shmem_helper.ko 600 0 0
 file /vkms.ko work/out/drivers/gpu/drm/vkms/vkms.ko 600 0 0
+file /lk_scanout.ko work/scanout/lk_scanout.ko 600 0 0
 file /snd-aloop.ko work/out/sound/drivers/snd-aloop.ko 600 0 0
 file /pcm64 work/pcm-aarch64-linux-gnu 755 0 0
 file /pcm32 work/pcm-arm-linux-gnueabihf 755 0 0
@@ -99,6 +100,21 @@ truncate -s 256M work/template.raw
 mkfs.f2fs -g android -q -f work/template.raw
 qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu "$QEMU_CPU" -m 1536 -smp 2 \
     -display none -nic none
+# Only the guest gets synthetic fixed framebuffer addresses. Include a
+# differently owned mblock and a reusable region that must never be mapped.
+fdtput -p -t i work/smoke.dtb /reserved-memory '#address-cells' 2
+fdtput -t i work/smoke.dtb /reserved-memory '#size-cells' 2
+fdtput work/smoke.dtb /reserved-memory ranges
+for addr in 70005000 74000000 76000000; do
+    node="/reserved-memory/mblock@$addr"
+    fdtput -p -t x work/smoke.dtb "$node" reg 0 "$addr" 0 1e00000
+    if [[ $addr != 74000000 ]]; then
+        fdtput -t s work/smoke.dtb "$node" compatible mediatek,framebuffer
+    fi
+    if [[ $addr == 76000000 ]]; then
+        fdtput work/smoke.dtb "$node" reusable
+    fi
+done
 for kernel in dist/Image-lk.gz work/aligned; do
     log="work/logs/boot-${kernel##*/}.log"
     # Test an LK alarm boot from UFS and a tag truncated after its header.
@@ -124,6 +140,7 @@ for kernel in dist/Image-lk.gz work/aligned; do
         grep -F "binder_context_manager: context=$context registered=1" "$log"
         grep -F "binder_context_manager: context=$context registered=0" "$log"
     done
+    grep -F 'PASS: LK framebuffer ownership and MTK ARM_V7S translations' "$log"
     grep -F 'PASS: Pissarro kernel VM smoke' "$log"
     if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
 done

@@ -20,7 +20,7 @@
 
 #include "device_node.h"
 #include "../port/audio/linux/sound/soc/mediatek/mt6877/mtkaif.h"
-#include "../port/display/linux/drivers/gpu/drm/panel/panel-xiaomi-k16-lk.h"
+#include "../port/mt6877/linux/include/linux/soc/mediatek/mt6877-k16.h"
 #include "../port/touch/linux/drivers/input/touchscreen/goodix_gt9896_protocol.h"
 #include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
@@ -287,11 +287,19 @@ static void check_goodix(void)
 static void check_k16(void)
 {
 	const char *names[] = { "k16_38_0e_0b_dsc_vdo", "k16_38_0c_0a_dsc_vdo" };
+	const char preset[] = "td4330_fhdp_dsi_cmd_auo_rt4831_drv";
 	unsigned char tag[64] = { [8] = 1 };
 
 	for (int id = 0; id < 2; ++id) {
 		int size = 20 + strlen(names[id]) + 1;
 
+		if (k16_lk_split_matches(preset, sizeof(preset), id, 1, 1) ||
+		    k16_lk_split_matches(preset, sizeof(preset), id, 0, 0) ||
+		    !k16_lk_split_matches(preset, sizeof(preset), id, 0, 1) ||
+		    k16_lk_split_matches(preset, sizeof(preset) - 1, id, 0, 1) ||
+		    k16_lk_split_matches(names[id], size - 20, !id, 0, 1) ||
+		    !k16_lk_split_matches(names[id], size - 20, id, 1, 0))
+			fail("DTBO preset vs actual LK display");
 		memcpy(tag + 20, names[id], size - 20);
 		if (!k16_lk_tag_matches(tag, size, id) || k16_lk_tag_matches(tag, size, !id) ||
 		    k16_lk_tag_matches(tag, size - 1, id) || k16_lk_tag_matches(tag, 8, id) ||
@@ -494,6 +502,7 @@ int main(void)
 	check_mapper();
 	check_bootinfo();
 	check_k16();
+	load_module("/lk_scanout.ko", "");
 	check_goodix();
 	check_pn553();
 	check_haptic();

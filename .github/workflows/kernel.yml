@@ -79,7 +79,7 @@ jobs:
       - name: Configure and build ARM64 kernel
         id: kernel
         run: bash ci/kernel.sh
-      - name: Test CMA, reset, LK layouts, Android, 32/64-bit HWC flips and ALSA PCM loopback
+      - name: Test CMA, reset, LK layouts, M4U, Android, 32/64-bit HWC flips and ALSA PCM loopback
         run: bash ci/boot.sh
       - name: Check Xiaomi boot v2, Android 13 AVB, mounts, SELinux, ueventd, Binder and ZRAM
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
