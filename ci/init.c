@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
 
@@ -23,6 +24,23 @@ static void fail(const char *message)
 	perror(message);
 	reboot(RB_POWER_OFF);
 	_exit(1);
+}
+
+static void check_source(void)
+{
+	static const enum pissarro_source attached[] = {
+		PISSARRO_UNCLASSIFIED, PISSARRO_UNCLASSIFIED, PISSARRO_SDP, PISSARRO_NONSTANDARD,
+		PISSARRO_DCP, PISSARRO_CDP, PISSARRO_UNCLASSIFIED, PISSARRO_UNCLASSIFIED,
+	};
+
+	for (unsigned int i = 0; i < 8; i++) {
+		unsigned int status = (i << 4) | 0x8f;
+
+		if (pissarro_source_type(1, status) != attached[i] ||
+		    pissarro_source_type(0, status) != PISSARRO_NONE)
+			fail("MT6360 stale or misclassified power source");
+	}
+	puts("MT6360 BC1.2 source decoding and unplug precedence passed");
 }
 
 static void check_gauge(void)
@@ -74,6 +92,9 @@ static void check_binder(const char *path)
 	printf("%s protocol %d\n", path, version.protocol_version);
 	if (version.protocol_version != BINDER_CURRENT_PROTOCOL_VERSION)
 		fail("unexpected Binder ABI");
+	struct flat_binder_object manager = { .hdr.type = BINDER_TYPE_BINDER };
+	if (ioctl(fd, BINDER_SET_CONTEXT_MGR_EXT, &manager))
+		fail("Binder context manager registration");
 	close(fd);
 }
 
@@ -194,6 +215,7 @@ int main(void)
 	check_mapper();
 	check_lvts();
 	check_gauge();
+	check_source();
 	check_program("/memory64");
 	check_program("/memory32");
 	check_program("/storage");

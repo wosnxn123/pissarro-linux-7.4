@@ -129,6 +129,9 @@ THERMISTORS
     expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
     expect s /i2c0@11e00000/i2c-bus/touchscreen@5d compatible goodix,gt9896
     expect s /i2c5@11d00000/i2c-bus/pmic@34 compatible mediatek,mt6360
+    expect s /i2c5@11d00000/i2c-bus/pmic@34/charger compatible mediatek,mt6360-chg
+    expect s /i2c5@11d00000/i2c-bus/pmic@34/charger status okay
+    expect s /i2c5@11d00000/i2c-bus/pmic@34/tcpc status disabled
     expect s /i2c9@11d03000/i2c-bus/fuel-gauge@55 compatible xiaomi,pissarro-gauge
     expect x /i2c9@11d03000/i2c-bus/fuel-gauge@55 reg 55
     expect i /i2c9@11d03000 clock-frequency 400000

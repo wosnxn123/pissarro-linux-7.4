@@ -92,10 +92,10 @@
 				};
 			};
 
-			/* MFD cells are otherwise instantiated even without DT nodes. */
+			/* Read-only monitor on xiaomi,pissarro, no charge or OTG setup. */
 			charger {
 				compatible = "mediatek,mt6360-chg";
-				status = "disabled";
+				status = "okay";
 			};
 
 			tcpc {

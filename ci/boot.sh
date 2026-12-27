@@ -70,7 +70,11 @@ for kernel in dist/Image-lk.gz work/aligned; do
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \
         -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=data \
-        -append 'console=ttyAMA0 panic=1 oops=panic' | tee "$log"
+        -append 'console=ttyAMA0 panic=1 oops=panic trace_event=rust_binder:binder_context_manager tp_printk' | tee "$log"
+    for context in binder hwbinder vndbinder; do
+        grep -F "binder_context_manager: context=$context registered=1" "$log"
+        grep -F "binder_context_manager: context=$context registered=0" "$log"
+    done
     grep -F 'PASS: Pissarro kernel VM smoke' "$log"
     if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
 done

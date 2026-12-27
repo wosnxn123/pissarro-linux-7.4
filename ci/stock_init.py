@@ -21,6 +21,7 @@ class StockBoot:
         self.verified = set()
         self.missing = {"/" + name if name != "mi_ext" else "/mnt/vendor/mi_ext" for name in LOGICAL}
         self.managers = {"servicemanager", "hwservicemanager", "vndservicemanager"}
+        self.contexts = {"binder", "hwbinder", "vndbinder"}
 
     def accept(self, line):
         if "Returning avb_handle with status: Success" in line:
@@ -44,7 +45,14 @@ class StockBoot:
             match = re.search(r"init: starting service '([^']+)'", line)
             if match:
                 self.managers.discard(match[1])
-        return self.coldboot and not self.managers
+            # A start request precedes exec(), arguments and SELinux checks.
+            # Only successful registrations in the Binder driver count.
+            event = re.search(r"binder_context_manager: context=(binder|hwbinder|vndbinder) registered=([01])", line)
+            if event:
+                if event[2] == "0":
+                    raise RuntimeError(f"Lost Binder context manager for {event[1]}")
+                self.contexts.discard(event[1])
+        return self.coldboot and not self.managers and not self.contexts
 
 
 def boot(root, uri=None):
@@ -61,6 +69,7 @@ def boot(root, uri=None):
         cmd += ["-drive", f"file={uri},format=raw,if=none,id=stock",
                 "-device", "virtio-blk-device,bus=virtio-mmio-bus.0,drive=stock"]
         args += " androidboot.boot_devices=a000000.virtio_mmio androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
+        args += " trace_event=rust_binder:binder_context_manager tp_printk"
     else:
         args += " androidboot.boot_devices=bootdevice"
     cmd += ["-device", "virtio-rng-device", "-append", args]
@@ -85,7 +94,7 @@ def boot(root, uri=None):
                 if stock:
                     if started and stock.accept(line):
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
-                              "second-stage init, ueventd coldboot and three Binder manager start requests.")
+                              "second-stage init, ueventd coldboot and three registered Binder context managers.")
                         return
                 else:
                     marker = "partition(s) not found in /sys, waiting for their uevent(s): "
