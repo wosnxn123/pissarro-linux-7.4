@@ -1,0 +1,23 @@
+Subject: [PATCH] iommu/mediatek: restrict MT6877 to the display aperture
+
+Only display larbs 0 and 1 are wired. Do not copy the unrelated MT8192
+camera, codec or APU address windows and fault IDs into MT6877.
+
+diff --git a/drivers/iommu/mtk_iommu.c b/drivers/iommu/mtk_iommu.c
+--- a/drivers/iommu/mtk_iommu.c
++++ b/drivers/iommu/mtk_iommu.c
+@@ -1831,11 +1831,9 @@ static const struct mtk_iommu_plat_data mt6877_data = {
+ 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
+ 	.banks_num      = 1,
+ 	.banks_enable   = {true},
+-	.iova_region    = mt8192_multi_dom,
+-	.iova_region_nr = ARRAY_SIZE(mt8192_multi_dom),
+-	.iova_region_larb_msk = mt8192_larb_region_msk,
+-	.larbid_remap   = {{0}, {1}, {4, 5}, {7}, {2}, {9, 11, 19, 20},
+-			   {0, 14, 16}, {0, 13, 18, 17}},
++	.iova_region    = single_domain,
++	.iova_region_nr = ARRAY_SIZE(single_domain),
++	.larbid_remap   = {{0}, {1}},
+ };
+ 
+ static const struct mtk_iommu_plat_data mt8195_data_infra = {

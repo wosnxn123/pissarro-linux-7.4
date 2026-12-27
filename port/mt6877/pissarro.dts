@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Keep LK's node paths, fixups and reserved areas from the Rely 4.14 tree. */
+#include "mediatek/mt6877.dts"
+#include <dt-bindings/input/linux-event-codes.h>
+
+/ {
+	model = "Xiaomi Redmi Note 11 Pro (pissarro)";
+	compatible = "xiaomi,pissarro", "mediatek,mt6877", "mediatek,MT6877";
+	aliases {
+		serial0 = &apuart0;
+		i2c0 = &i2c0;
+		i2c5 = &i2c5;
+		i2c9 = &i2c9;
+	};
+};
+
+&chosen {
+	/* LK supplies the ramdisk, slot and androidboot properties. */
+	bootargs = "firmware_class.path=/vendor/firmware loop.max_part=7";
+	/delete-property/ kaslr-seed;
+};
+
+&cpu6 { compatible = "arm,cortex-a78"; };
+&cpu7 { compatible = "arm,cortex-a78"; };
+&clk26m { clock-output-names = "clk26m"; };
+&clk32k { clock-output-names = "clk32k"; };
+&infracfg_ao_clk { #reset-cells = <1>; };
+&apuart0 {
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+};
+&toprgu {
+	compatible = "mediatek,mt6877-wdt", "mediatek,mt6589-wdt", "mediatek,toprgu";
+	timeout-sec = <31>;
+};
+&pio {
+	/delete-property/ reg_bases;
+	/delete-property/ reg_base_eint;
+	reg = <0 0x10005000 0 0x1000>, <0 0x11c20000 0 0x1000>,
+	      <0 0x11c30000 0 0x1000>, <0 0x11d10000 0 0x1000>,
+	      <0 0x11d30000 0 0x1000>, <0 0x11d40000 0 0x1000>,
+	      <0 0x11e20000 0 0x1000>, <0 0x11ea0000 0 0x1000>,
+	      <0 0x11f30000 0 0x1000>, <0 0x1000b000 0 0x1000>;
+	reg-names = "base", "rm", "rb", "bm", "bl", "br", "lm", "rt", "tl", "eint";
+	#address-cells = <0>;
+
+	gauge_pins: gauge-pins {
+		pins {
+			pinmux = <PINMUX_GPIO147__FUNC_SCL9>, <PINMUX_GPIO148__FUNC_SDA9>;
+			input-enable;
+		};
+	};
+};
+
+&main_pmic {
+	compatible = "mediatek,mt6359", "mediatek,mt6359-pmic";
+	interrupts = <122 IRQ_TYPE_LEVEL_HIGH>;
+	/delete-property/ interrupt-names;
+	#address-cells = <0>;
+
+	keys {
+		compatible = "mediatek,mt6359-keys";
+		power-key {
+			linux,keycodes = <KEY_POWER>;
+			wakeup-source;
+		};
+		home-key { linux,keycodes = <KEY_VOLUMEUP>; };
+	};
+
+	/* MT6359P regulator names are matched beneath regulators, not mt6359regulator. */
+	regulators {
+		buck_vs1 { regulator-always-on; };
+		buck_vs2 { regulator-always-on; };
+		buck_vcore { regulator-always-on; };
+		buck_vproc1 { regulator-always-on; };
+		vgpu: buck_vproc2 { regulator-always-on; };
+		ldo_vsram_proc1 { regulator-always-on; };
+		ldo_vsram_proc2 { regulator-always-on; };
+		ldo_vsram_others { regulator-always-on; };
+		ldo_vsram_md { regulator-always-on; };
+		vio18: ldo_vio18 { regulator-always-on; };
+		vemc: ldo_vemc_1 { regulator-always-on; };
+		ldo_vufs { regulator-always-on; };
+		ldo_va09 { regulator-always-on; };
+		vusb: ldo_vusb { regulator-boot-on; };
+#ifdef PISSARRO_PANEL_K16_38_0E_0B
+		vibr: ldo_vibr {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+		};
+#endif
+	};
+};
+&mt6359_rtc {
+	compatible = "mediatek,mt6358-rtc";
+	interrupt-parent = <&main_pmic>;
+};
+&keypad {
+	compatible = "mediatek,mt6779-keypad";
+	clocks = <&clk26m>;
+	clock-names = "kpd";
+	keypad,num-rows = <1>;
+	keypad,num-columns = <3>;
+	linux,keymap = <KEY_VOLUMEDOWN>;
+	debounce-delay-ms = <16>;
+};
+&i2c9 {
+	compatible = "mediatek,mt6877-i2c";
+	clock-div = <1>;
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&gauge_pins>;
+	status = "okay";
+
+	/* The vendor overlay also enumerates charger/programming interfaces. */
+	i2c-bus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		fuel-gauge@55 {
+			compatible = "ti,bq28z610";
+			reg = <0x55>;
+		};
+	};
+};
+
+&{/ufs_mphy@11fa0000} {
+	compatible = "mediatek,mt6877-ufsphy", "mediatek,mt8183-ufsphy";
+	clocks = <&infracfg_ao_clk CLK_IFRAO_UNIPRO_SYSCLK>,
+		 <&infracfg_ao_clk CLK_IFRAO_UFS_MP_SAP_BCLK>;
+	clock-names = "unipro", "mp";
+	#phy-cells = <0>;
+};
+&ufshci {
+	compatible = "mediatek,mt6877-ufshci", "mediatek,mt8183-ufshci";
+	phys = <&{/ufs_mphy@11fa0000}>;
+	clocks = <&infracfg_ao_clk CLK_IFRAO_UFS>,
+		 <&infracfg_ao_clk CLK_IFRAO_AES_UFSFDE>;
+	clock-names = "ufs", "ufs-crypto";
+	freq-table-hz = <0 0>, <0 0>;
+	resets = <&infracfg_ao_clk 0>, <&infracfg_ao_clk 1>, <&infracfg_ao_clk 2>;
+	reset-names = "hci_rst", "unipro_rst", "crypto_rst";
+	vcc-supply = <&vemc>;
+	mediatek,ufs-disable-mcq;
+	status = "okay";
+};
+
+/* The stock overlay adds a non-PHY child to usb0phy; the generic T-PHY
+ * driver iterates all its children. Keep that path separate for LK. */
+&usb0phy { status = "disabled"; };
+/ {
+	t-phy@11e40000 {
+		compatible = "mediatek,mt6877-tphy", "mediatek,generic-tphy-v2";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0 0x11e40000 0x1000>;
+		pissarro_u2: usb-phy@0 {
+			reg = <0 0x700>;
+			clocks = <&clk26m>;
+			clock-names = "ref";
+			#phy-cells = <1>;
+			mediatek,eye-vrt = <6>;
+			mediatek,eye-term = <6>;
+			mediatek,discth = <15>;
+		};
+	};
+};
+&mtu3_0 {
+	compatible = "mediatek,mt6877-mtu3", "mediatek,mtu3";
+	reg = <0 0x11201000 0 0x2e00>, <0 0x11203e00 0 0x100>;
+	clocks = <&infracfg_ao_clk CLK_IFRAO_SSUSB>, <&apmixedsys_clk CLK_APMIXED_USBPLL>,
+		 <&infracfg_ao_clk CLK_IFRAO_APDMA>, <&infracfg_ao_clk CLK_IFRAO_SSUSB_XHCI>;
+	clock-names = "sys_ck", "ref_ck", "dma_ck", "xhci_ck";
+	interrupt-names = "device";
+	phys = <&pissarro_u2 PHY_TYPE_USB2>;
+	vusb33-supply = <&vusb>;
+	/delete-property/ extcon;
+	/delete-property/ mediatek,syscon-wakeup;
+	/delete-property/ phy-cells;
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	mediatek,u3p-dis-msk = <1>;
+	status = "okay";
+};
+
+#include "graphics.dtsi"
+#include "../touch/touch.dtsi"
+#include "../display/display.dtsi"

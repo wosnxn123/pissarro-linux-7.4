@@ -1,0 +1,57 @@
+Subject: [PATCH] phy: mediatek: wire up the MT6877 MIPI transmitter
+
+Use the D-PHY sequence from Rely and ruby 0024/0027. The MT6877 PLL
+already handles its lanes inside the sleepable prepare path, so do not
+require separate signal hooks.
+
+diff --git a/drivers/phy/mediatek/Makefile b/drivers/phy/mediatek/Makefile
+--- a/drivers/phy/mediatek/Makefile
++++ b/drivers/phy/mediatek/Makefile
+@@ -22,5 +22,6 @@
+ phy-mtk-mipi-dsi-drv-y			:= phy-mtk-mipi-dsi.o
+ phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt8173.o
+ phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt8183.o
++phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt6877.o
+ phy-mtk-mipi-dsi-drv-y			+= phy-mtk-mipi-dsi-mt8196.o
+ obj-$(CONFIG_PHY_MTK_MIPI_DSI)		+= phy-mtk-mipi-dsi-drv.o
+diff --git a/drivers/phy/mediatek/phy-mtk-mipi-dsi.c b/drivers/phy/mediatek/phy-mtk-mipi-dsi.c
+--- a/drivers/phy/mediatek/phy-mtk-mipi-dsi.c
++++ b/drivers/phy/mediatek/phy-mtk-mipi-dsi.c
+@@ -41,7 +41,8 @@
+ 		return ret;
+ 
+ 	/* Enable DSI Lane LDO outputs, disable pad tie low */
+-	mipi_tx->driver_data->mipi_tx_enable_signal(phy);
++	if (mipi_tx->driver_data->mipi_tx_enable_signal)
++		mipi_tx->driver_data->mipi_tx_enable_signal(phy);
+ 	return 0;
+ }
+ 
+@@ -50,7 +51,8 @@
+ 	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
+ 
+ 	/* Enable pad tie low, disable DSI Lane LDO outputs */
+-	mipi_tx->driver_data->mipi_tx_disable_signal(phy);
++	if (mipi_tx->driver_data->mipi_tx_disable_signal)
++		mipi_tx->driver_data->mipi_tx_disable_signal(phy);
+ 
+ 	/* Disable PLL and power down core */
+ 	clk_disable_unprepare(mipi_tx->pll_hw.clk);
+@@ -183,6 +185,7 @@
+ 	{ .compatible = "mediatek,mt2701-mipi-tx", .data = &mt2701_mipitx_data },
+ 	{ .compatible = "mediatek,mt8173-mipi-tx", .data = &mt8173_mipitx_data },
+ 	{ .compatible = "mediatek,mt8183-mipi-tx", .data = &mt8183_mipitx_data },
++	{ .compatible = "mediatek,mt6877-mipi-tx", .data = &mt6877_mipitx_data },
+ 	{ .compatible = "mediatek,mt8196-mipi-tx", .data = &mt8196_mipitx_data },
+ 	{ /* sentinel */ }
+ };
+diff --git a/drivers/phy/mediatek/phy-mtk-mipi-dsi.h b/drivers/phy/mediatek/phy-mtk-mipi-dsi.h
+--- a/drivers/phy/mediatek/phy-mtk-mipi-dsi.h
++++ b/drivers/phy/mediatek/phy-mtk-mipi-dsi.h
+@@ -42,5 +42,6 @@
+ extern const struct mtk_mipitx_data mt2701_mipitx_data;
+ extern const struct mtk_mipitx_data mt8173_mipitx_data;
+ extern const struct mtk_mipitx_data mt8183_mipitx_data;
++extern const struct mtk_mipitx_data mt6877_mipitx_data;
+ extern const struct mtk_mipitx_data mt8196_mipitx_data;
+ #endif

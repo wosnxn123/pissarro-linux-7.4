@@ -1,0 +1,33 @@
+Subject: [PATCH] Input: add the Goodix GT9896 Yellowstone I2C driver
+
+diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
+--- a/drivers/input/touchscreen/Kconfig
++++ b/drivers/input/touchscreen/Kconfig
+@@ -397,6 +397,16 @@ config TOUCHSCREEN_GOODIX
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called goodix.
+ 
++config TOUCHSCREEN_GOODIX_GT9896
++	tristate "Goodix GT9896 Yellowstone I2C touchscreen"
++	depends on I2C && GPIOLIB && REGULATOR && OF
++	select REGMAP_I2C
++	help
++	  Say Y here to support Goodix GT9896 touch controllers running
++	  the Yellowstone protocol with on-device firmware and configuration.
++
++	  To build this driver as a module, choose M here: goodix_gt9896.
++
+ config TOUCHSCREEN_GOODIX_BERLIN_CORE
+ 	tristate
+ 
+diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
+--- a/drivers/input/touchscreen/Makefile
++++ b/drivers/input/touchscreen/Makefile
+@@ -47,6 +47,7 @@
+ obj-$(CONFIG_TOUCHSCREEN_GOODIX)	+= goodix_ts.o
+ obj-$(CONFIG_TOUCHSCREEN_GOODIX_BERLIN_CORE)	+= goodix_berlin_core.o
+ obj-$(CONFIG_TOUCHSCREEN_GOODIX_BERLIN_I2C)	+= goodix_berlin_i2c.o
+ obj-$(CONFIG_TOUCHSCREEN_GOODIX_BERLIN_SPI)	+= goodix_berlin_spi.o
++obj-$(CONFIG_TOUCHSCREEN_GOODIX_GT9896)	+= goodix_gt9896.o
+ obj-$(CONFIG_TOUCHSCREEN_HIDEEP)	+= hideep.o
+ obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX852X)	+= himax_hx852x.o

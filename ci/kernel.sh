@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true ]] || exit 1
+out="$PWD/work/out"
+mkdir -p "$out"
+make_kernel() {
+    make -s -j"$(nproc)" -C work/linux O="$out" CC='ccache clang-18' "$@"
+}
+make_kernel rustavailable
+cat port/android.config port/mt6877/mt6877.config port/touch/touch.config port/display/display.config > work/requested.config
+make_kernel KCONFIG_ALLCONFIG="$PWD/work/requested.config" alldefconfig
+cp "$out/.config" work/logs/kernel.config
+# Hidden options and changed Kconfig dependencies can silently drop requested drivers.
+grep '^CONFIG_' work/requested.config | sort -u > work/config-wanted
+sort "$out/.config" > work/config-actual
+comm -23 work/config-wanted work/config-actual | tee work/logs/config-delta
+missing=0
+for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK_DEV_INITRD \
+    ARCH_MEDIATEK COMMON_CLK_MT6877 COMMON_CLK_MT6877_IMP_IIC_WRAP PINCTRL_MT6877 MTK_PMIC_WRAP \
+    REGULATOR_MT6359 KEYBOARD_MTK_PMIC KEYBOARD_MT6779 MEDIATEK_WATCHDOG I2C_MT65XX \
+    MFD_MT6360 REGULATOR_MT6360 TOUCHSCREEN_GOODIX_GT9896 BATTERY_BQ27XXX_I2C \
+    PHY_MTK_UFS SCSI_UFS_MEDIATEK BLK_DEV_SD PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS \
+    DRM_MEDIATEK DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM DRM_PANFROST \
+    MTK_IOMMU RUST ANDROID_BINDER_IPC_RUST BOOT_CONFIG SECURITY_SELINUX \
+    SECCOMP BPF_SYSCALL CGROUPS FS_ENCRYPTION FS_VERITY DM_VERITY DM_VERITY_FEC DM_DEFAULT_KEY \
+    BLK_INLINE_ENCRYPTION_FALLBACK DM_USER EXT4_FS F2FS_FS EROFS_FS ZRAM DMA_SHARED_BUFFER; do
+    if ! grep -qx "CONFIG_$name=y" "$out/.config"; then
+        echo "::error::Required built-in missing: $name"
+        missing=1
+    fi
+done
+[[ $missing == 0 ]]
+# Compile newly ported drivers before the rest of the tree to surface API drift early.
+make_kernel -k drivers/md/dm-default-key.o drivers/md/dm-user.o drivers/input/touchscreen/goodix_gt9896.o \
+    drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \
+    drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
+    drivers/gpu/drm/mediatek/ drivers/gpu/drm/panel/ drivers/gpu/drm/panfrost/
+make_kernel Image.gz
+ccache --show-stats
+cp "$out/arch/arm64/boot/Image.gz" dist/
+cp "$out/.config" dist/kernel.config
+cp "$out/include/config/kernel.release" dist/
+grep -E '^7\.4(\.0)?-pissarro$' dist/kernel.release

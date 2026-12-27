@@ -1,0 +1,259 @@
+Subject: [PATCH] Android: bring up dm-default-key, fscrypt and dm-user together
+
+From https://android.googlesource.com/kernel/common/+/2b61eb911346e930d0453e4b405b52f6c17df1f1
+relative to 7e3f52ef2fe67ae9689496760ab6bd3d5d68ea6f. Retain the bio flag across both
+cloning and fallback encryption, and preserve the F2FS raw GC path.
+Exclude dm-bow and leave dm-user opt-in.
+
+diff --git a/block/bio.c b/block/bio.c
+--- a/block/bio.c
++++ b/block/bio.c
+@@ -243,6 +243,9 @@ void bio_init(struct bio *bio, struct block_device *bdev, struct bio_vec *table,
+ #endif
+ #ifdef CONFIG_BLK_INLINE_ENCRYPTION
+ 	bio->bi_crypt_context = NULL;
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	bio->bi_skip_dm_default_key = false;
++#endif
+ #endif
+ #ifdef CONFIG_BLK_DEV_INTEGRITY
+ 	bio->bi_integrity = NULL;
+diff --git a/block/blk-crypto-fallback.c b/block/blk-crypto-fallback.c
+--- a/block/blk-crypto-fallback.c
++++ b/block/blk-crypto-fallback.c
+@@ -188,6 +188,7 @@ static struct bio *blk_crypto_alloc_enc_bio(struct bio *bio_src,
+ 	bio->bi_write_stream	= bio_src->bi_write_stream;
+ 	bio->bi_iter.bi_sector	= bio_src->bi_iter.bi_sector;
+ 	bio_clone_blkg_association(bio, bio_src);
++	bio_clone_skip_dm_default_key(bio, bio_src);
+ 
+ 	/*
+ 	 * Move page array up in the allocated memory for the bio vecs as far as
+diff --git a/drivers/md/Kconfig b/drivers/md/Kconfig
+--- a/drivers/md/Kconfig
++++ b/drivers/md/Kconfig
+@@ -315,6 +315,27 @@
+ 
+ 	  If unsure, say N.
+ 
++config DM_DEFAULT_KEY
++	tristate "Default-key target support"
++	depends on BLK_DEV_DM
++	depends on BLK_INLINE_ENCRYPTION
++	# dm-default-key doesn't require -o inlinecrypt, but it does currently
++	# rely on the inline encryption hooks being built into the kernel.
++	depends on FS_ENCRYPTION_INLINE_CRYPT
++	help
++	  This device-mapper target allows you to create a device that
++	  assigns a default encryption key to bios that aren't for the
++	  contents of an encrypted file.
++
++	  This ensures that all blocks on-disk will be encrypted with
++	  some key, without the performance hit of file contents being
++	  encrypted twice when fscrypt (File-Based Encryption) is used.
++
++	  It is only appropriate to use dm-default-key when key
++	  configuration is tightly controlled, like it is in Android,
++	  such that all fscrypt keys are at least as hard to compromise
++	  as the default key.
++
+ config DM_INLINECRYPT
+ 	tristate "Inline encryption target support"
+ 	depends on BLK_DEV_DM
+@@ -701,6 +722,19 @@
+ 	  Enables audit logging of several security relevant events in the
+ 	  particular device-mapper targets, especially the integrity target.
+ 
++config DM_USER
++	tristate "Block device in userspace"
++	depends on BLK_DEV_DM
++	help
++	  This device-mapper target allows a userspace daemon to provide the
++	  contents of a block device.  See
++	  <file:Documentation/block/dm-user.rst> for more information.
++
++	  To compile this code as a module, choose M here: the module will be
++	  called dm-user.
++
++	  If unsure, say N.
++
+ source "drivers/md/dm-vdo/Kconfig"
+ 
+ source "drivers/md/dm-pcache/Kconfig"
+diff --git a/drivers/md/Makefile b/drivers/md/Makefile
+--- a/drivers/md/Makefile
++++ b/drivers/md/Makefile
+@@ -55,6 +55,7 @@
+ obj-$(CONFIG_DM_BUFIO)		+= dm-bufio.o
+ obj-$(CONFIG_DM_BIO_PRISON)	+= dm-bio-prison.o
+ obj-$(CONFIG_DM_CRYPT)		+= dm-crypt.o
++obj-$(CONFIG_DM_DEFAULT_KEY)	+= dm-default-key.o
+ obj-$(CONFIG_DM_INLINECRYPT)	+= dm-inlinecrypt.o
+ obj-$(CONFIG_DM_DELAY)		+= dm-delay.o
+ obj-$(CONFIG_DM_DUST)		+= dm-dust.o
+@@ -85,6 +86,7 @@
+ obj-$(CONFIG_DM_ZONED)		+= dm-zoned.o
+ obj-$(CONFIG_DM_WRITECACHE)	+= dm-writecache.o
+ obj-$(CONFIG_SECURITY_LOADPIN_VERITY)	+= dm-verity-loadpin.o
++obj-$(CONFIG_DM_USER)		+= dm-user.o
+ 
+ ifeq ($(CONFIG_DM_INIT),y)
+ dm-mod-objs			+= dm-init.o
+diff --git a/fs/crypto/block.c b/fs/crypto/block.c
+--- a/fs/crypto/block.c
++++ b/fs/crypto/block.c
+@@ -223,6 +223,8 @@ static void fscrypt_generate_dun(const struct fscrypt_inode_info *ci,
+  * otherwise fscrypt_mergeable_bio() won't work as intended.
+  *
+  * The encryption context will be freed automatically when the bio is freed.
++ *
++ * This function also handles setting bi_skip_dm_default_key when needed.
+  */
+ void fscrypt_set_bio_crypt_ctx(struct bio *bio, const struct inode *inode,
+ 			       loff_t pos, gfp_t gfp_mask)
+@@ -230,6 +232,9 @@ void fscrypt_set_bio_crypt_ctx(struct bio *bio, const struct inode *inode,
+ 	const struct fscrypt_inode_info *ci;
+ 	u64 dun[BLK_CRYPTO_DUN_ARRAY_SIZE];
+ 
++	if (fscrypt_inode_should_skip_dm_default_key(inode))
++		bio_set_skip_dm_default_key(bio);
++
+ 	if (!fscrypt_needs_contents_encryption(inode))
+ 		return;
+ 	ci = fscrypt_get_inode_info_raw(inode);
+@@ -258,6 +263,9 @@ EXPORT_SYMBOL_GPL(fscrypt_set_bio_crypt_ctx);
+  * another way, such as I/O targeting only a single file (and thus a single key)
+  * combined with fscrypt_limit_io_blocks() to ensure DUN contiguity.
+  *
++ * This function also returns false if the next part of the I/O would need to
++ * have a different value for the bi_skip_dm_default_key flag.
++ *
+  * Return: true iff the I/O is mergeable
+  */
+ bool fscrypt_mergeable_bio(struct bio *bio, const struct inode *inode,
+@@ -269,6 +277,9 @@ bool fscrypt_mergeable_bio(struct bio *bio, const struct inode *inode,
+ 
+ 	if (!!bc != fscrypt_needs_contents_encryption(inode))
+ 		return false;
++	if (bio_should_skip_dm_default_key(bio) !=
++	    fscrypt_inode_should_skip_dm_default_key(inode))
++		return false;
+ 	if (!bc)
+ 		return true;
+ 	ci = fscrypt_get_inode_info_raw(inode);
+diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
+--- a/fs/f2fs/data.c
++++ b/fs/f2fs/data.c
+@@ -536,6 +536,8 @@ static void f2fs_set_bio_crypt_ctx(struct bio *bio, const struct inode *inode,
+ 		fscrypt_set_bio_crypt_ctx(bio, inode,
+ 				(loff_t)first_idx << inode->i_blkbits,
+ 				gfp_mask);
++	else if (fscrypt_inode_should_skip_dm_default_key(inode))
++		bio_set_skip_dm_default_key(bio);
+ }
+ 
+ static bool f2fs_crypt_mergeable_bio(struct bio *bio, const struct inode *inode,
+@@ -547,7 +549,9 @@ static bool f2fs_crypt_mergeable_bio(struct bio *bio, const struct inode *inode,
+ 	 * read/write raw data without encryption.
+ 	 */
+ 	if (fio && fio->encrypted_page)
+-		return !bio_has_crypt_ctx(bio);
++		return !bio_has_crypt_ctx(bio) &&
++			(bio_should_skip_dm_default_key(bio) ==
++			 fscrypt_inode_should_skip_dm_default_key(inode));
+ 
+ 	return fscrypt_mergeable_bio(bio, inode,
+ 			(loff_t)next_idx << inode->i_blkbits);
+diff --git a/include/linux/blk-crypto.h b/include/linux/blk-crypto.h
+--- a/include/linux/blk-crypto.h
++++ b/include/linux/blk-crypto.h
+@@ -190,6 +190,9 @@ static inline struct bio_crypt_ctx *bio_crypt_ctx(struct bio *bio)
+ 
+ #endif /* CONFIG_BLK_INLINE_ENCRYPTION */
+ 
++static inline void bio_clone_skip_dm_default_key(struct bio *dst,
++						 const struct bio *src);
++
+ bool __blk_crypto_submit_bio(struct bio *bio);
+ 
+ /**
+@@ -227,9 +230,42 @@ int __bio_crypt_clone(struct bio *dst, struct bio *src, gfp_t gfp_mask);
+ static inline int bio_crypt_clone(struct bio *dst, struct bio *src,
+ 				  gfp_t gfp_mask)
+ {
++	bio_clone_skip_dm_default_key(dst, src);
+ 	if (bio_has_crypt_ctx(src))
+ 		return __bio_crypt_clone(dst, src, gfp_mask);
+ 	return 0;
+ }
+ 
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++static inline void bio_set_skip_dm_default_key(struct bio *bio)
++{
++	bio->bi_skip_dm_default_key = true;
++}
++
++static inline bool bio_should_skip_dm_default_key(const struct bio *bio)
++{
++	return bio->bi_skip_dm_default_key;
++}
++
++static inline void bio_clone_skip_dm_default_key(struct bio *dst,
++						 const struct bio *src)
++{
++	dst->bi_skip_dm_default_key = src->bi_skip_dm_default_key;
++}
++#else /* CONFIG_DM_DEFAULT_KEY */
++static inline void bio_set_skip_dm_default_key(struct bio *bio)
++{
++}
++
++static inline bool bio_should_skip_dm_default_key(const struct bio *bio)
++{
++	return false;
++}
++
++static inline void bio_clone_skip_dm_default_key(struct bio *dst,
++						 const struct bio *src)
++{
++}
++#endif /* !CONFIG_DM_DEFAULT_KEY */
++
+ #endif /* __LINUX_BLK_CRYPTO_H */
+diff --git a/include/linux/blk_types.h b/include/linux/blk_types.h
+--- a/include/linux/blk_types.h
++++ b/include/linux/blk_types.h
+@@ -261,6 +261,9 @@ struct bio {
+ 
+ #ifdef CONFIG_BLK_INLINE_ENCRYPTION
+ 	struct bio_crypt_ctx	*bi_crypt_context;
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	bool			bi_skip_dm_default_key;
++#endif
+ #endif
+ 
+ #if defined(CONFIG_BLK_DEV_INTEGRITY)
+diff --git a/include/linux/fscrypt.h b/include/linux/fscrypt.h
+--- a/include/linux/fscrypt.h
++++ b/include/linux/fscrypt.h
+@@ -873,6 +873,20 @@ static inline int fscrypt_zeroout_range(const struct inode *inode, loff_t pos,
+ }
+ #endif /* !CONFIG_FS_ENCRYPTION_INLINE_CRYPT */
+ 
++#if IS_ENABLED(CONFIG_FS_ENCRYPTION) && IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++static inline bool
++fscrypt_inode_should_skip_dm_default_key(const struct inode *inode)
++{
++	return IS_ENCRYPTED(inode) && S_ISREG(inode->i_mode);
++}
++#else
++static inline bool
++fscrypt_inode_should_skip_dm_default_key(const struct inode *inode)
++{
++	return false;
++}
++#endif
++
+ /**
+  * fscrypt_has_encryption_key() - check whether an inode has had its key set up
+  * @inode: the inode to check

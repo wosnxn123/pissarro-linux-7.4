@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/* Only syscon@14000000 owns the MMSYS clock gates and routes. The stock
+ * DTBO re-enables the duplicate dispsys_config node, so remove its match.
+ */
+&dispsys_config {
+	compatible = "mediatek,dispsys_config";
+	status = "disabled";
+	/delete-property/ iommus;
+	/delete-property/ mediatek,larb;
+};
+
+/* Rely gives all three overlays the same compatible. Only the four-layer
+ * OVL0 feeds the primary display; the 2L blocks are not on this path.
+ */
+&disp_ovl0_2l { status = "disabled"; };
+&disp_ovl1_2l { status = "disabled"; };
+
+#ifdef PISSARRO_PANEL_K16_38_0E_0B
+/ {
+	aliases {
+		ccorr0 = &disp_ccorr1;
+		ccorr1 = &disp_ccorr0;
+	};
+};
+
+&mmsys_config_clk {
+	compatible = "mediatek,mt6877-mmsys", "syscon";
+	/delete-property/ pwr-regmap;
+};
+
+&disp_rdma0 {
+	compatible = "mediatek,mt6877-disp-rdma", "mediatek,mt8183-disp-rdma";
+	/* M4U_PORT_L1_DISP_RDMA0 belongs to LARB1. */
+	mediatek,larb = <&smi_larb1>;
+	mediatek,smi-id = <1>;
+};
+
+&disp_color0 {
+	compatible = "mediatek,mt6877-disp-color", "mediatek,mt8173-disp-color";
+};
+
+&disp_ccorr1 {
+	compatible = "mediatek,mt6877-disp-ccorr", "mediatek,mt8192-disp-ccorr";
+};
+
+&disp_ccorr0 { status = "disabled"; };
+
+&disp_aal0 {
+	compatible = "mediatek,mt6877-disp-aal", "mediatek,mt8183-disp-aal";
+};
+
+&disp_gamma0 {
+	compatible = "mediatek,mt6877-disp-gamma", "mediatek,mt8183-disp-gamma";
+};
+
+&disp_postmask0 {
+	compatible = "mediatek,mt6877-disp-postmask", "mediatek,mt8192-disp-postmask";
+};
+
+&disp_dither0 {
+	compatible = "mediatek,mt6877-disp-dither", "mediatek,mt8183-disp-dither";
+};
+
+&dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* The stock overlay describes two mutually exclusive panels. */
+	panel1@0 {
+		reg = <0>;
+		status = "disabled";
+	};
+
+	panel2@1 {
+		compatible = "k16_38_0e_0b_dsc_vdo,lcm";
+		reg = <1>;
+		vci-supply = <&vibr>;
+		vddi-enable-gpios = <&pio 108 0>;
+		reset-gpios = <&pio 40 0>;
+	};
+};
+#else
+&disp_ovl0 { status = "disabled"; };
+&disp_mutex0 { status = "disabled"; };
+&disp_dsc_wrap { status = "disabled"; };
+&mipi_tx_config0 { status = "disabled"; };
+/* The stock overlay sets status = "okay" again. */
+&dsi0 { compatible = "mediatek,dsi0"; };
+#endif

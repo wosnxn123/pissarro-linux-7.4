@@ -1,0 +1,10 @@
+/.refs/
+/work/
+/dist/
+*.img
+*.img.*
+*.bin
+*.zip
+*.dtb
+*.dtbo
+*.log

@@ -1,0 +1,33 @@
+Subject: [PATCH] drm/panel: select Xiaomi K16 38-0E-0B support
+
+Use the existing terminal bridge mode_set operation for refresh selection
+instead of adding a panel callback and changing every panel bridge.
+
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -1458,6 +1458,15 @@
+ 	  480x800 display controller used in panels such as Samsung LMS380KF01.
+ 	  This display is used in the Samsung Galaxy Ace 2 GT-I8160 (Codina).
+ 
++config DRM_PANEL_XIAOMI_K16
++	tristate "Xiaomi K16 38-0E-0B AMOLED DSI panel"
++	depends on OF && GPIOLIB && REGULATOR
++	depends on DRM_MIPI_DSI && DRM_BRIDGE
++	depends on BACKLIGHT_CLASS_DEVICE
++	help
++	  Enable the 1080x2400 DSC panel fitted to some Xiaomi pissarro
++	  handsets. Enable only for the 38-0E-0B panel variant.
++
+ config DRM_PANEL_XINPENG_XPP055C272
+ 	tristate "Xinpeng XPP055C272 panel driver"
+ 	depends on OF
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -140,4 +140,5 @@
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
++obj-$(CONFIG_DRM_PANEL_XIAOMI_K16) += panel-xiaomi-k16.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o

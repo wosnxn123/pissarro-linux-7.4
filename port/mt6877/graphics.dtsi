@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MT6877's first two SMI arbiters serve display. Do not attach the MT8192
+ * camera or video port maps. The stock encoder/ISP bindings are different. */
+#ifdef PISSARRO_PANEL_K16_38_0E_0B
+&{/smi_common@14002000} {
+	compatible = "mediatek,mt6877-smi-common";
+	clocks = <&mmsys_config_clk CLK_MM_APB_BUS>, <&mmsys_config_clk CLK_MM_SMI_COMMON>,
+		 <&mmsys_config_clk CLK_MM_SMI_GALS>, <&mmsys_config_clk CLK_MM_SMI_INFRA>;
+	clock-names = "apb", "smi", "gals0", "gals1";
+};
+&smi_larb0 {
+	compatible = "mediatek,mt6877-smi-larb";
+	mediatek,smi = <&{/smi_common@14002000}>;
+	clocks = <&mmsys_config_clk CLK_MM_APB_BUS>, <&mmsys_config_clk CLK_MM_SMI_COMMON>;
+	clock-names = "apb", "smi";
+};
+&smi_larb1 {
+	compatible = "mediatek,mt6877-smi-larb";
+	mediatek,smi = <&{/smi_common@14002000}>;
+	clocks = <&mmsys_config_clk CLK_MM_APB_BUS>, <&mmsys_config_clk CLK_MM_SMI_COMMON>;
+	clock-names = "apb", "smi";
+};
+&iommu0 {
+	compatible = "mediatek,mt6877-iommu-mm";
+	mediatek,larbs = <&smi_larb0 &smi_larb1>;
+	clocks = <&mmsys_config_clk CLK_MM_SMI_IOMMU>;
+	clock-names = "bclk";
+};
+
+/* MFG0 powers SRAM, MFG1 is the shared parent of the four shader domains. */
+&scpsys {
+	compatible = "mediatek,mt6877-scpsys", "syscon", "simple-mfd";
+	gpu_power: power-controller {
+		compatible = "mediatek,mt6877-power-controller";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		#power-domain-cells = <1>;
+		power-domain@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			#power-domain-cells = <0>;
+			domain-supply = <&vgpu>;
+			power-domain@1 {
+				reg = <1>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <0>;
+				power-domain@2 { reg = <2>; #power-domain-cells = <0>; };
+				power-domain@3 { reg = <3>; #power-domain-cells = <0>; };
+				power-domain@4 { reg = <4>; #power-domain-cells = <0>; };
+				power-domain@5 { reg = <5>; #power-domain-cells = <0>; };
+			};
+		};
+	};
+};
+&mali {
+	compatible = "mediatek,mt6877-mali", "arm,mali-valhall-jm";
+	interrupts = <GIC_SPI 455 IRQ_TYPE_LEVEL_HIGH>, <GIC_SPI 454 IRQ_TYPE_LEVEL_HIGH>,
+		     <GIC_SPI 453 IRQ_TYPE_LEVEL_HIGH>;
+	interrupt-names = "job", "mmu", "gpu";
+	clocks = <&mfgcfg_clk 0>;
+	clock-names = "core";
+	mali-supply = <&vgpu>;
+	power-domains = <&gpu_power 2>, <&gpu_power 3>, <&gpu_power 4>, <&gpu_power 5>;
+	power-domain-names = "core0", "core1", "core2", "core3";
+};
+#endif

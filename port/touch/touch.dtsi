@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	/* TP_1V8_EN gates the MT6359P VIO18 feed to the touch FPC. */
+	tp_vddio: regulator-touch-vddio {
+		compatible = "regulator-fixed";
+		regulator-name = "touch-vddio";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&vio18>;
+		gpio = <&pio 110 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <10000>;
+	};
+};
+
+&pio {
+	tp_i2c0_pins: tp-i2c0-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO64__FUNC_SCL0>,
+				 <PINMUX_GPIO65__FUNC_SDA0>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	subpmic_i2c5_pins: subpmic-i2c5-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO132__FUNC_SCL5>,
+				 <PINMUX_GPIO133__FUNC_SDA5>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	tp_irq_pins: tp-irq-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO14__FUNC_GPIO14>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	subpmic_irq_pins: subpmic-irq-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO4__FUNC_GPIO4>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+/*
+ * The stock DTBO adds legacy clients directly to each adapter. OF I2C walks
+ * i2c-bus instead when present, leaving a single owner for every address.
+ * The common clock driver returns the undivided source; i2c-mt65xx programs
+ * the internal clock divider itself, unlike the vendor DT divider of five.
+ */
+&i2c5 {
+	compatible = "mediatek,mt6877-i2c";
+	clock-div = <1>;
+	clock-frequency = <1000000>;
+	mediatek,use-push-pull;
+	pinctrl-names = "default";
+	pinctrl-0 = <&subpmic_i2c5_pins>;
+	status = "okay";
+
+	i2c-bus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* mt6360-core owns the auxiliary banks at 0x1a, 0x4e and 0x64. */
+		pmic@34 {
+			compatible = "mediatek,mt6360";
+			reg = <0x34>;
+			interrupts-extended = <&pio 4 IRQ_TYPE_EDGE_FALLING>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&subpmic_irq_pins>;
+
+			/* mt6360-regulator looks for the singular container. */
+			regulator {
+				tp_avdd: ldo2 {
+					regulator-name = "vtp";
+					regulator-min-microvolt = <3300000>;
+					regulator-max-microvolt = <3300000>;
+					regulator-enable-ramp-delay = <5000>;
+				};
+			};
+
+			/* MFD cells are otherwise instantiated even without DT nodes. */
+			charger {
+				compatible = "mediatek,mt6360-chg";
+				status = "disabled";
+			};
+
+			tcpc {
+				compatible = "mediatek,mt6360-tcpc";
+				status = "disabled";
+			};
+
+			adc {
+				compatible = "mediatek,mt6360-adc";
+				status = "disabled";
+			};
+
+			led-controller {
+				compatible = "mediatek,mt6360-led";
+				status = "disabled";
+			};
+		};
+	};
+};
+
+&i2c0 {
+	compatible = "mediatek,mt6877-i2c";
+	clock-div = <1>;
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&tp_i2c0_pins>;
+	status = "okay";
+
+	i2c-bus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		touchscreen@5d {
+			compatible = "goodix,gt9896";
+			reg = <0x5d>;
+			interrupts-extended = <&pio 14 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&tp_irq_pins>;
+			reset-gpios = <&pio 15 GPIO_ACTIVE_LOW>;
+			avdd-supply = <&tp_avdd>;
+			vddio-supply = <&tp_vddio>;
+			/* The stock ABS maxima are inclusive. */
+			touchscreen-size-x = <8641>;
+			touchscreen-size-y = <19201>;
+		};
+	};
+};

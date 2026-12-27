@@ -1,0 +1,41 @@
+Subject: [PATCH] i2c: mt65xx: limit MT6877 to Fast-mode Plus
+
+The MT6877 vendor tree requests high-speed mode on the sub-PMIC bus.
+That requires a separate HS divider in CLOCK_DIV[15:8]. The upstream AC
+solver applies Fast-mode Plus limits even at 3.4 MHz, and programs only
+the low divider. Limit this compatible to the supported speed range
+rather than starting a transfer with invalid timing registers.
+
+diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
+--- a/drivers/i2c/busses/i2c-mt65xx.c
++++ b/drivers/i2c/busses/i2c-mt65xx.c
+@@ -290,6 +290,7 @@ struct mtk_i2c_compatible {
+ 	const struct i2c_adapter_quirks *quirks;
+ 	const u16 *regs;
++	unsigned int max_speed_hz;
+ 	unsigned char pmic_i2c: 1;
+ 	unsigned char dcm: 1;
+ 	unsigned char auto_restart: 1;
+ 	unsigned char aux_len_reg: 1;
+@@ -556,6 +557,7 @@
+ static const struct mtk_i2c_compatible mt6877_compat = {
+ 	.quirks = &mt8183_i2c_quirks,
+ 	.regs = mt_i2c_regs_mt6877,
++	.max_speed_hz = I2C_MAX_FAST_MODE_PLUS_FREQ,
+ 	.pmic_i2c = 0,
+ 	.dcm = 0,
+ 	.auto_restart = 1,
+@@ -1411,6 +1413,13 @@ static int mtk_i2c_parse_dt(struct device_node *np, struct mtk_i2c *i2c)
+ 	if (ret < 0)
+ 		i2c->speed_hz = I2C_MAX_STANDARD_MODE_FREQ;
+ 
++	if (i2c->dev_comp->max_speed_hz &&
++	    i2c->speed_hz > i2c->dev_comp->max_speed_hz) {
++		dev_warn(i2c->dev, "limiting bus speed from %u to %u Hz\n",
++			 i2c->speed_hz, i2c->dev_comp->max_speed_hz);
++		i2c->speed_hz = i2c->dev_comp->max_speed_hz;
++	}
++
+ 	ret = of_property_read_u32(np, "clock-div", &i2c->clk_src_div);
+ 	if (ret < 0)
+ 		return ret;
