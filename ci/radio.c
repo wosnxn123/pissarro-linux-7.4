@@ -16,8 +16,15 @@ int main(void)
 		unsigned int off;
 		size_t size = bt ? 2912076 : 141622;
 
+		int ret;
+
 		assert(fread(data, 1, size, stdin) == size);
-		assert(!bgf_patch_offset(data, size, bt, &off));
+		ret = bgf_patch_offset(data, size, bt, &off);
+		if (ret) {
+			fprintf(stderr, "%s: BGF image validation failed: %d (%zu bytes)\n",
+				bt ? "Bluetooth" : "MCU", ret, size);
+			return EXIT_FAILURE;
+		}
 		assert(off == (bt ? 0x5bc00U : 0U));
 		assert(bgf_patch_offset(data, size, !bt, &off) == -EINVAL);
 		assert(bgf_patch_offset(data, BGF_EMI_HEADER - 1, bt, &off) == -EINVAL);

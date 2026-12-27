@@ -119,16 +119,23 @@ def blank_ext4(root, disk, name, size):
 
 
 def check_radio(disk, vendor):
-    # Physical blocks from the pinned vendor ext4 inodes 2577 and 2576.
-    # Reconstruct the 19-block hole in the MCU exactly as request_firmware does.
-    def read(block, size):
+    # Only copy allocated extents of pinned vendor inodes 2577 and 2576.
+    # MCU logical blocks [13, 32) and [34, EOF) are holes; physical block
+    # 180207 already belongs to the Wi-Fi MCU, not the last 2358 MCU bytes.
+    mcu_size = 141622
+    images = bytearray(mcu_size + 2912076)
+    view = memoryview(images)
+    for block, target in ((180192, view[:13 * 4096]),
+                          (180205, view[32 * 4096:34 * 4096]),
+                          (179481, view[mcu_size:])):
         disk.seek(vendor + block * 4096)
-        return disk.read(size)
-
-    mcu = read(180192, 13 * 4096) + bytes(19 * 4096) + read(180205, 141622 - 32 * 4096)
-    bluetooth = read(179481, 2912076)
-    subprocess.run(["work/radio"], input=mcu + bluetooth, check=True)
-    if read(178223, 17) != b"co_clock_flag=1\n\n" or read(180207, 28)[24:] != pack("<I", 0xf0380000):
+        if disk.readinto(target) != len(target):
+            raise ValueError(f"short vendor firmware extent at block {block}")
+    subprocess.run(["work/radio"], input=images, check=True)
+    disk.seek(vendor + 178223 * 4096)
+    clock = disk.read(17)
+    disk.seek(vendor + 180207 * 4096 + 24)
+    if clock != b"co_clock_flag=1\n\n" or disk.read(4) != pack("<I", 0xf0380000):
         raise ValueError("unexpected Xiaomi oscillator config or Wi-Fi firmware boundary")
 
 
