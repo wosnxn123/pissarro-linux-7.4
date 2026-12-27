@@ -9,6 +9,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -66,6 +67,39 @@ static void check_mapper(void)
 	close(fd);
 }
 
+static void check_cgroups(void)
+{
+	static const struct {
+		const char *path;
+		const char *controller;
+	} groups[] = {
+		{ "/dev/blkio", "blkio" }, { "/dev/cpuctl", "cpu" },
+		{ "/dev/memcg", "memory" },
+	};
+
+	for (size_t i = 0; i < sizeof(groups) / sizeof(*groups); i++) {
+		if (mkdir(groups[i].path, 0755) ||
+		    mount("none", groups[i].path, "cgroup", 0, groups[i].controller))
+			fail(groups[i].path);
+	}
+	/* Android 13 mounts cpuset without the controller prefix. */
+	if (mkdir("/dev/cpuset", 0755) || mount("none", "/dev/cpuset", "cpuset", 0, NULL) ||
+	    access("/dev/cpuset/cpus", F_OK) || mkdir("/dev/cpuctl/top-app", 0755) ||
+	    access("/dev/cpuctl/top-app/cpu.uclamp.min", F_OK))
+		fail("Android task profiles");
+	puts("Android cgroup controllers mounted");
+}
+
+static void check_usb(void)
+{
+	if (mkdir("/config/usb_gadget/g1", 0770) ||
+	    mkdir("/config/usb_gadget/g1/functions/ffs.adb", 0770) ||
+	    mount("adb", "/adb", "functionfs", 0, "uid=2000,gid=2000") ||
+	    access("/adb/ep0", F_OK))
+		fail("ADB FunctionFS");
+	puts("ADB FunctionFS control endpoint ready");
+}
+
 int main(void)
 {
 	struct utsname uts;
@@ -75,16 +109,19 @@ int main(void)
 		fail("kernel identification");
 	printf("%s %s; 4 KiB pages\n", uts.release, uts.machine);
 	if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) < 0 ||
-	    mount("binder", "/binderfs", "binder", 0, NULL) < 0 ||
+	    mkdir("/dev/binderfs", 0755) ||
+	    mount("binder", "/dev/binderfs", "binder", 0, "stats=global") < 0 ||
 	    mount("selinuxfs", "/selinux", "selinuxfs", 0, NULL) < 0 ||
 	    mount("configfs", "/config", "configfs", 0, NULL) < 0)
 		fail("Android filesystems");
-	check_binder("/binderfs/binder");
-	check_binder("/binderfs/hwbinder");
-	check_binder("/binderfs/vndbinder");
+	check_binder("/dev/binderfs/binder");
+	check_binder("/dev/binderfs/hwbinder");
+	check_binder("/dev/binderfs/vndbinder");
 	check_mapper();
-	if (access("/selinux/enforce", F_OK) || access("/config/usb_gadget", F_OK))
-		fail("SELinux or gadget configfs missing");
+	check_usb();
+	check_cgroups();
+	if (access("/selinux/enforce", F_OK))
+		fail("SELinux interface");
 	puts("PASS: Pissarro kernel VM smoke");
 	reboot(RB_POWER_OFF);
 	return 1;

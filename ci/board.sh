@@ -38,6 +38,7 @@ for board in pissarro pissarro-k16-38-0e-0b; do
     expect s /sleep@10006000 compatible mediatek,sleep
     expect s /ufshci@11270000 compatible 'mediatek,mt6877-ufshci mediatek,mt8183-ufshci'
     expect s /mtu3_0@11201000 dr_mode peripheral
+    expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
     expect s /i2c0@11e00000/i2c-bus/touchscreen@5d compatible goodix,gt9896
     expect s /i2c5@11d00000/i2c-bus/pmic@34 compatible mediatek,mt6360
     expect s /i2c9@11d03000/i2c-bus/fuel-gauge@55 compatible ti,bq28z610

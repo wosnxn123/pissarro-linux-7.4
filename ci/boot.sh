@@ -9,7 +9,8 @@ size=$(word "$image" 16)
 [[ $(word "$image" 8) == 0 && $(( $(word "$image" 24) & 7 )) == 2 ]]
 (( size >= $(stat -c %s "$image") ))
 aarch64-linux-gnu-gcc -DKERNEL_SIZE="$size" -c port/mt6877/lk-entry.S -o work/lk.o
-aarch64-linux-gnu-ld -Ttext=0 --oformat=binary -o work/lk work/lk.o
+aarch64-linux-gnu-ld -Ttext=0 -o work/lk.elf work/lk.o
+aarch64-linux-gnu-objcopy -O binary -j .text work/lk.elf work/lk
 cmp -n "$(stat -c %s "$image")" "$image" work/lk 0 $((0x180000))
 gzip -n -c work/lk > dist/Image-lk.gz
 
@@ -24,12 +25,12 @@ aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static ci/init.c -o work/init
 cat > work/ramfs.list <<EOF
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
-dir /binderfs 755 0 0
+dir /adb 755 0 0
 dir /selinux 755 0 0
 dir /config 755 0 0
 file /init work/init 755 0 0
 EOF
-work/out/usr/gen_init_cpio work/ramfs.list > work/ramfs.cpio
+work/out/scripts/gen_init_cpio work/ramfs.list > work/ramfs.cpio
 for kernel in dist/Image-lk.gz work/aligned; do
     log="work/logs/boot-${kernel##*/}.log"
     timeout 90 qemu-system-aarch64 -machine virt,gic-version=3 -cpu max -m 1536 -smp 2 \

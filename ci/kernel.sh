@@ -5,7 +5,7 @@ set -euo pipefail
 out="$PWD/work/out"
 mkdir -p "$out"
 make_kernel() {
-    make -s -j"$(nproc)" -C work/linux O="$out" CC='ccache clang-18' "$@"
+    make -j"$(nproc)" -C work/linux O="$out" CC='ccache clang-18' "$@"
 }
 make_kernel rustavailable
 cat port/android.config port/mt6877/mt6877.config port/touch/touch.config port/display/display.config > work/requested.config
@@ -23,7 +23,8 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     PHY_MTK_UFS SCSI_UFS_MEDIATEK BLK_DEV_SD PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS \
     DRM_MEDIATEK DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM DRM_PANFROST \
     MTK_IOMMU RUST ANDROID_BINDER_IPC_RUST BOOT_CONFIG SECURITY_SELINUX \
-    SECCOMP BPF_SYSCALL CGROUPS FS_ENCRYPTION FS_VERITY DM_VERITY DM_VERITY_FEC DM_DEFAULT_KEY \
+    SECCOMP BPF_SYSCALL CGROUPS CPUSETS_V1 MEMCG_V1 UCLAMP_TASK_GROUP FS_ENCRYPTION \
+    FS_ENCRYPTION_INLINE_CRYPT FS_VERITY DM_VERITY DM_VERITY_FEC DM_DEFAULT_KEY \
     BLK_INLINE_ENCRYPTION_FALLBACK DM_USER EXT4_FS F2FS_FS EROFS_FS ZRAM DMA_SHARED_BUFFER; do
     if ! grep -qx "CONFIG_$name=y" "$out/.config"; then
         echo "::error::Required built-in missing: $name"
@@ -32,10 +33,14 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
 done
 [[ $missing == 0 ]]
 # Compile newly ported drivers before the rest of the tree to surface API drift early.
+echo '::group::Build ported drivers'
 make_kernel -k drivers/md/dm-default-key.o drivers/md/dm-user.o drivers/input/touchscreen/goodix_gt9896.o \
+    drivers/usb/gadget/udc/core.o \
     drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/gpu/drm/mediatek/ drivers/gpu/drm/panel/ drivers/gpu/drm/panfrost/
+echo '::endgroup::'
+echo 'Building the complete ARM64 Image.gz'
 make_kernel Image.gz
 ccache --show-stats
 cp "$out/arch/arm64/boot/Image.gz" dist/
