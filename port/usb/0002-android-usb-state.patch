@@ -276,7 +276,7 @@ individual UDC bindings. Derive the state from the selected configuration.
  }
  
  static void gadgets_drop(struct config_group *group, struct config_item *item)
-@@ -2097,14 +2226,25 @@
+@@ -2097,13 +2226,24 @@
  
  	config_group_init(&gadget_subsys.su_group);
  
@@ -309,4 +309,3 @@ individual UDC bindings. Derive the state from the selected configuration.
 +	}
  }
  module_exit(gadget_cfs_exit);
- 
