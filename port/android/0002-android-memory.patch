@@ -119,7 +119,7 @@ diff --git a/drivers/dma-buf/heaps/system_heap.c b/drivers/dma-buf/heaps/system_
  	if (cc_shared_buffer(buffer)) {
  		for_each_sgtable_sg(table, sg, i) {
  			ret = system_heap_set_page_decrypted(sg_page(sg));
-@@ -492,6 +508,29 @@ free_buffer:
+@@ -492,6 +508,30 @@ free_buffer:
  	return ERR_PTR(ret);
  }
  
@@ -150,7 +150,7 @@ diff --git a/drivers/dma-buf/heaps/system_heap.c b/drivers/dma-buf/heaps/system_
  static const struct dma_heap_ops system_heap_ops = {
  	.allocate = system_heap_allocate,
  };
-@@ -516,6 +555,9 @@ static int __init system_heap_create(void)
+@@ -516,6 +556,9 @@ static int __init system_heap_create(void)
  	sys_heap = dma_heap_add(&exp_info);
  	if (IS_ERR(sys_heap))
  		return PTR_ERR(sys_heap);
