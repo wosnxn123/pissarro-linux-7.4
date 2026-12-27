@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only
+&gpu_power {
+	power-domain@7 {
+		reg = <7>;
+		#power-domain-cells = <0>;
+	};
+};
+
+&main_pmic {
+	regulators {
+		vcn13: ldo_vcn13 {
+			regulator-min-microvolt = <1300000>;
+			regulator-max-microvolt = <1300000>;
+		};
+		vcn18: ldo_vcn18 {};
+		vcn33_1: ldo_vcn33_1 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+		};
+		vcn33_2: ldo_vcn33_2 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+		};
+	};
+};
+
+&consys {
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	power-domains = <&gpu_power 7>;
+	memory-region = <&{/reserved-memory/consys-reserve-memory}>;
+};
+&gps {
+	memory-region = <&{/reserved-memory/gps-reserve-memory}>;
+};
+
+/* The MT6635 RF die must be powered before enabling the MT6877 digital
+ * island. Attaching the island directly to the bound platform driver
+ * would automatically power it up at probe, before the supply votes.
+ */
+/ {
+	mt6635 {
+		compatible = "xiaomi,pissarro-mt6635";
+		mediatek,host = <&consys>;
+		mediatek,gnss = <&gps>;
+		mediatek,pmic = <&main_pmic>;
+		vcn13-supply = <&vcn13>;
+		vcn18-supply = <&vcn18>;
+		vcn33-1-supply = <&vcn33_1>;
+		vcn33-2-supply = <&vcn33_2>;
+	};
+};

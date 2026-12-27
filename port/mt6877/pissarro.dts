@@ -208,6 +208,7 @@
 #include "irtx.dtsi"
 #include "graphics.dtsi"
 #include "../audio/audio.dtsi"
+#include "../radio/radio.dtsi"
 #include "../touch/touch.dtsi"
 #include "../nfc/nfc.dtsi"
 #include "../haptic/haptic.dtsi"

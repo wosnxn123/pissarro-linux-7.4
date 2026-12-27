@@ -1,0 +1,1028 @@
+From: Pissarro Linux port
+Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
+
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/include/consys_hw.h
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/include/consys_hw.h
+@@ -223,16 +223,13 @@
+ *                  F U N C T I O N   D E C L A R A T I O N S
+ ********************************************************************************
+ */
+-int consys_hw_init(struct conninfra_dev_cb *dev_cb);
+-int consys_hw_deinit(void);
++int consys_hw_init(struct platform_device *pdev);
+ 
+ int consys_hw_pwr_off(unsigned int curr_status, unsigned int off_radio);
+ int consys_hw_pwr_on(unsigned int curr_status, unsigned int on_radio);
+ 
+ int consys_hw_wifi_power_ctl(unsigned int enable);
+ int consys_hw_bt_power_ctl(unsigned int enable);
+-int consys_hw_gps_power_ctl(unsigned int enable);
+-int consys_hw_fm_power_ctl(unsigned int enable);
+ int consys_hw_pmic_event_cb(unsigned int id, unsigned int event);
+ 
+ unsigned int consys_hw_chipid_get(void);
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/consys_hw.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/consys_hw.c
+@@ -10,7 +10,6 @@
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/suspend.h>
+ 
+-#include <connectivity_build_in_adapter.h>
+ 
+ #include "osal.h"
+ #include "consys_hw.h"
+@@ -19,7 +18,6 @@
+ #include "clock_mng.h"
+ #include "consys_reg_mng.h"
+ #include "connsys_debug_utility.h"
+-#include "coredump_mng.h"
+ #include "conn_power_throttling.h"
+ 
+ /*******************************************************************************
+@@ -60,12 +58,6 @@
+ ********************************************************************************
+ */
+ 
+-static int mtk_conninfra_probe(struct platform_device *pdev);
+-static int mtk_conninfra_remove(struct platform_device *pdev);
+-static int mtk_conninfra_suspend(void);
+-static int mtk_conninfra_resume(void);
+-static int get_consys_platform_ops(struct platform_device *pdev);
+-
+ static int _consys_hw_conninfra_wakeup(void);
+ static void _consys_hw_conninfra_sleep(void);
+ /* drv_type: who want to raise voltage
+@@ -81,22 +73,7 @@
+ ********************************************************************************
+ */
+ 
+-extern const struct of_device_id apconninfra_of_ids[];
+-
+-static struct platform_driver mtk_conninfra_dev_drv = {
+-	.probe = mtk_conninfra_probe,
+-	.remove = mtk_conninfra_remove,
+-	.driver = {
+-		   .name = "mtk_conninfra",
+-		   .owner = THIS_MODULE,
+-#ifdef CONFIG_OF
+-		   .of_match_table = apconninfra_of_ids,
+-#endif
+-		   .probe_type = PROBE_FORCE_SYNCHRONOUS,
+-		   },
+-};
+-
+-
++extern const struct conninfra_plat_data mt6877_plat_data;
+ struct consys_hw_env conn_hw_env;
+ 
+ const struct consys_hw_ops_struct *consys_hw_ops;
+@@ -104,10 +81,6 @@
+ 
+ int g_conninfra_wakeup_ref_cnt;
+ 
+-struct work_struct ap_resume_work;
+-
+-struct conninfra_dev_cb *g_conninfra_dev_cb;
+-const struct conninfra_plat_data *g_conninfra_plat_data = NULL;
+ 
+ struct pinctrl *g_conninfra_pinctrl_ptr = NULL;
+ 
+@@ -118,9 +91,6 @@
+ /* MT6983: for sleep mode control */
+ static int g_platform_config;
+ 
+-static struct notifier_block conninfra_pm_notifier;
+-
+-static atomic_t g_hw_init_done = ATOMIC_INIT(0);
+ /*******************************************************************************
+ *                           P R I V A T E   D A T A
+ ********************************************************************************
+@@ -201,9 +171,12 @@
+ 
+ 	if (next_status == 0) {
+ 		pr_info("Last power off: %d, Power off CONNSYS PART 1\n", off_radio);
+-		consys_hw_raise_voltage(off_radio, false, true);
+-		if (consys_hw_ops->consys_plt_conninfra_on_power_ctrl)
+-			consys_hw_ops->consys_plt_conninfra_on_power_ctrl(0);
++		ret = _consys_hw_raise_voltage(off_radio, false, true);
++		if (ret)
++			return ret;
++		ret = consys_hw_ops->consys_plt_conninfra_on_power_ctrl(0);
++		if (ret)
++			return ret;
+ 		pr_info("Power off CONNSYS PART 2\n");
+ 		if (consys_hw_ops->consys_plt_set_if_pinmux)
+ 			consys_hw_ops->consys_plt_set_if_pinmux(0);
+@@ -216,18 +189,19 @@
+ 		pr_info("[%s] Part 0: only subsys (%d) off (curr_status=0x%x, next_status = 0x%x)\n",
+ 			__func__, off_radio, curr_status, next_status);
+ 		ret = _consys_hw_conninfra_wakeup();
++		if (ret)
++			return ret;
+ 		if (consys_hw_ops->consys_plt_subsys_status_update)
+ 			consys_hw_ops->consys_plt_subsys_status_update(false, off_radio);
+-		_consys_hw_raise_voltage(off_radio, false, true);
++		ret = _consys_hw_raise_voltage(off_radio, false, true);
+ 		if (consys_hw_ops->consys_plt_spi_master_cfg)
+ 			consys_hw_ops->consys_plt_spi_master_cfg(next_status);
+ 		if (consys_hw_ops->consys_plt_low_power_setting)
+ 			consys_hw_ops->consys_plt_low_power_setting(curr_status, next_status);
+-		if (ret == 0)
+-			_consys_hw_conninfra_sleep();
++		_consys_hw_conninfra_sleep();
+ 	}
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ int _consys_hw_pwr_on_rollback(enum conninfra_pwr_on_rollback_type type)
+@@ -241,12 +215,16 @@
+ 			consys_hw_clock_fail_dump();
+ 			if (ret)
+ 				pr_info("Conninfra bus error, code=%d", ret);
+-		case CONNINFRA_PWR_ON_CONNINFRA_HW_POWER_FAIL:
+ 			if (consys_hw_ops->consys_plt_conninfra_on_power_ctrl) {
+ 				ret = consys_hw_ops->consys_plt_conninfra_on_power_ctrl(0);
+-				if (ret)
+-					pr_err("[%s] turn off hw power fail, ret=%d\n", __func__, ret);
++				if (ret)
++					return ret;
+ 			}
++			fallthrough;
++		case CONNINFRA_PWR_ON_CONNINFRA_HW_POWER_FAIL:
++			if (consys_hw_ops->consys_plt_set_if_pinmux)
++				consys_hw_ops->consys_plt_set_if_pinmux(0);
++			fallthrough;
+ 		case CONNINFRA_PWR_ON_PMIC_ON_FAIL:
+ 			ret = pmic_mng_common_power_ctrl(0);
+ 			if (ret)
+@@ -374,11 +352,15 @@
+ 		/* Record SW status on shared sysram */
+ 		if (consys_hw_ops->consys_plt_subsys_status_update)
+ 			consys_hw_ops->consys_plt_subsys_status_update(true, on_radio);
+-		_consys_hw_raise_voltage(on_radio, true, true);
++		ret = _consys_hw_raise_voltage(on_radio, true, true);
++		if (ret)
++			goto unwind;
+ 		if (consys_hw_ops->consys_plt_low_power_setting)
+ 			consys_hw_ops->consys_plt_low_power_setting(curr_status, next_status);
+ 		/* Enable low power mode */
+-		pmic_mng_common_power_low_power_mode(1);
++		ret = pmic_mng_common_power_low_power_mode(1);
++		if (ret)
++			goto unwind;
+ 	} else {
+ 		ret = _consys_hw_conninfra_wakeup();
+ 		if (ret) {
+@@ -390,13 +372,20 @@
+ 			consys_hw_ops->consys_plt_subsys_status_update(true, on_radio);
+ 		if (consys_hw_ops->consys_plt_spi_master_cfg)
+ 			consys_hw_ops->consys_plt_spi_master_cfg(next_status);
+-		_consys_hw_raise_voltage(on_radio, true, true);
++		ret = _consys_hw_raise_voltage(on_radio, true, true);
++		if (ret) {
++			_consys_hw_conninfra_sleep();
++			goto unwind;
++		}
+ 		if (consys_hw_ops->consys_plt_low_power_setting)
+ 			consys_hw_ops->consys_plt_low_power_setting(curr_status, next_status);
+ 
+ 		_consys_hw_conninfra_sleep();
+ 	}
+ 	return 0;
++unwind:
++	consys_hw_pwr_off(next_status, on_radio);
++	return ret;
+ }
+ 
+ int consys_hw_wifi_power_ctl(unsigned int enable)
+@@ -409,16 +398,6 @@
+ 	return pmic_mng_bt_power_ctrl(enable);
+ }
+ 
+-int consys_hw_gps_power_ctl(unsigned int enable)
+-{
+-	return pmic_mng_gps_power_ctrl(enable);
+-}
+-
+-int consys_hw_fm_power_ctl(unsigned int enable)
+-{
+-	return pmic_mng_fm_power_ctrl(enable);
+-}
+-
+ 
+ int consys_hw_therm_query(int *temp_ptr)
+ {
+@@ -519,7 +498,7 @@
+ 		pr_err("[%s] wake up fail. drv={%d] raise=[%d] ret=[%d]\n",
+ 			__func__, drv_type, raise, ret);
+ 	}
+-	return 0;
++	return ret;
+ }
+ 
+ static int _consys_hw_conninfra_wakeup(void)
+@@ -584,8 +563,7 @@
+ 
+ int consys_hw_pmic_event_cb(unsigned int id, unsigned int event)
+ {
+-	pmic_mng_event_cb(id, event);
+-	return 0;
++	return -EOPNOTSUPP;
+ }
+ 
+ int consys_hw_bus_clock_ctrl(enum consys_drv_type drv_type, unsigned int bus_clock, int status)
+@@ -596,74 +574,6 @@
+ 		return -1;
+ }
+ 
+-int get_consys_platform_ops(struct platform_device *pdev)
+-{
+-	g_conninfra_plat_data = (const struct conninfra_plat_data*)of_device_get_match_data(&pdev->dev);
+-	if (g_conninfra_plat_data == NULL) {
+-		pr_err("[%s] Get platform data fail.", __func__);
+-		return -1;
+-	}
+-	if (consys_hw_ops == NULL)
+-		consys_hw_ops = (const struct consys_hw_ops_struct*)g_conninfra_plat_data->hw_ops;
+-
+-	if (consys_hw_ops == NULL) {
+-		pr_err("Get HW op fail");
+-		return -1;
+-	}
+-	return 0;
+-}
+-
+-int consys_hw_tcxo_parser(struct platform_device *pdev)
+-{
+-	int ret = 0;
+-	int pinmux = 0;
+-	struct device_node *pinctrl_node;
+-	struct device_node *pins_node;
+-	unsigned int pin_num = 0xffffffff;
+-	const char* tcxo_support;
+-
+-	/* Get tcxo status */
+-	/* Set default value */
+-	conn_hw_env.tcxo_support = false;
+-	ret = of_property_read_string(pdev->dev.of_node, "tcxo_support", &tcxo_support);
+-	if (!ret) {
+-		if (strcmp(tcxo_support, "true") == 0) {
+-			conn_hw_env.tcxo_support = true;
+-			pr_info("[%s] Support TCXO", __func__);
+-		}
+-	} else {
+-		pr_warn("Get tcxo property fail: %d", ret);
+-	}
+-
+-	/* Set up gpio for TCXO */
+-	g_conninfra_pinctrl_ptr = devm_pinctrl_get(&pdev->dev);
+-
+-	if (IS_ERR(g_conninfra_pinctrl_ptr)) {
+-		pr_err("Fail to get conninfra pinctrl");
+-	} else {
+-		pinctrl_node = of_parse_phandle(pdev->dev.of_node, "pinctrl-1", 0);
+-
+-		if (pinctrl_node) {
+-			pins_node = of_get_child_by_name(pinctrl_node, "pins_cmd_dat");
+-
+-			if (pins_node) {
+-				ret = of_property_read_u32(pins_node, "pinmux", &pinmux);
+-
+-				if (ret == 0) {
+-					pin_num = (pinmux >> 8) & 0xff;
+-					pr_info("Conninfra gpio pin number[%d]\n", pin_num);
+-				} else {
+-					pr_err("Fail to get conninfra gpio pin number");
+-				}
+-			}
+-		}
+-	}
+-
+-	pr_info("[%s] tcxo=%d pintctrl=%p", __func__,
+-		conn_hw_env.tcxo_support, g_conninfra_pinctrl_ptr);
+-	return 0;
+-}
+-
+ u64 consys_hw_soc_timestamp_get(void)
+ {
+ 	if (consys_hw_ops->consys_plt_soc_timestamp_get)
+@@ -685,113 +595,6 @@
+ 	return 0;
+ }
+ 
+-int mtk_conninfra_probe(struct platform_device *pdev)
+-{
+-	int ret = -1;
+-	struct consys_emi_addr_info* emi_info = NULL;
+-
+-	if (pdev == NULL) {
+-		pr_err("[%s] invalid input", __func__);
+-		return -1;
+-	}
+-
+-	ret = get_consys_platform_ops(pdev);
+-	if (ret) {
+-		pr_err("[%s] get platform ops fail", __func__);
+-		return -2;
+-	}
+-
+-	/* Read device node */
+-	if (consys_reg_mng_init(pdev, g_conninfra_plat_data) != 0) {
+-		pr_err("consys_plt_read_reg_from_dts fail");
+-		return -3;
+-	}
+-
+-	if (consys_hw_ops->consys_plt_clk_get_from_dts)
+-		consys_hw_ops->consys_plt_clk_get_from_dts(pdev);
+-	else {
+-		pr_err("consys_plt_clk_get_from_dtsfail");
+-		return -4;
+-	}
+-
+-	/* emi mng init */
+-	ret = emi_mng_init(pdev, g_conninfra_plat_data);
+-	if (ret) {
+-		pr_err("emi_mng init fail, %d\n", ret);
+-		return -5;
+-	}
+-
+-	ret = pmic_mng_init(pdev, g_conninfra_dev_cb, g_conninfra_plat_data);
+-	if (ret) {
+-		pr_err("pmic_mng init fail, %d\n", ret);
+-		return -6;
+-	}
+-
+-	/* Setup connsys log emi base */
+-	emi_info = emi_mng_get_phy_addr();
+-	if (emi_info) {
+-		connsys_dedicated_log_path_apsoc_init((phys_addr_t)emi_info->emi_ap_phy_addr,
+-                                        g_conninfra_plat_data->connsyslog_config);
+-	} else {
+-		pr_err("Connsys log didn't init because EMI is invalid\n");
+-	}
+-
+-	consys_hw_tcxo_parser(pdev);
+-
+-	coredump_mng_init(g_conninfra_plat_data);
+-	g_pdev = pdev;
+-
+-	osal_sleepable_lock_init(&g_adie_chipid_lock);
+-
+-	atomic_set(&g_hw_init_done, 1);
+-	return 0;
+-}
+-
+-int mtk_conninfra_remove(struct platform_device *pdev)
+-{
+-	atomic_set(&g_hw_init_done, 0);
+-
+-	if (consys_hw_ops->consys_plt_clk_detach)
+-		consys_hw_ops->consys_plt_clk_detach();
+-	else
+-		pr_info("consys_plt_clk_detach is null");
+-
+-	if (g_pdev)
+-		g_pdev = NULL;
+-
+-	osal_sleepable_lock_deinit(&g_adie_chipid_lock);
+-	return 0;
+-}
+-
+-static int mtk_conninfra_suspend(void)
+-{
+-	int ret = 0;
+-
+-	/* suspend callback is in atomic context */
+-	if (g_conninfra_dev_cb && g_conninfra_dev_cb->conninfra_suspend_cb)
+-		ret = (*g_conninfra_dev_cb->conninfra_suspend_cb)();
+-
+-	conn_pwr_suspend();
+-
+-	return ret;
+-}
+-
+-static int mtk_conninfra_resume(void)
+-{
+-	/* suspend callback is in atomic context */
+-	schedule_work(&ap_resume_work);
+-	return 0;
+-}
+-
+-
+-static void consys_hw_ap_resume_handler(struct work_struct *work)
+-{
+-	if (g_conninfra_dev_cb && g_conninfra_dev_cb->conninfra_resume_cb)
+-		(*g_conninfra_dev_cb->conninfra_resume_cb)();
+-
+-	conn_pwr_resume();
+-}
+-
+ /* this function is used by conninfra_dbg. */
+ int consys_hw_set_platform_config(int value)
+ {
+@@ -804,22 +607,6 @@
+ 	return g_platform_config;
+ }
+ 
+-static int conninfra_pm_notifier_callback(struct notifier_block *nb,
+-		unsigned long event, void *dummy)
+-{
+-	switch (event) {
+-		case PM_SUSPEND_PREPARE:
+-			mtk_conninfra_suspend();
+-			break;
+-		case PM_POST_SUSPEND:
+-			mtk_conninfra_resume();
+-			break;
+-		default:
+-			break;
+-	}
+-	return NOTIFY_DONE;
+-}
+-
+ void consys_hw_set_mcu_control(int type, bool onoff)
+ {
+ 	if (consys_hw_ops->consys_plt_set_mcu_control)
+@@ -828,50 +615,18 @@
+ 		pr_notice("consys_plt_set_mcu_control not supported\n");
+ }
+ 
+-int consys_hw_init(struct conninfra_dev_cb *dev_cb)
+-{
+-	int iRet = 0, ret = 0, retry = 0;
+-	phys_addr_t emi_addr = 0;
+-	unsigned int emi_size = 0;
+-	static DEFINE_RATELIMIT_STATE(_rs, HZ, 1);
+-
+-	ratelimit_set_flags(&_rs, RATELIMIT_MSG_ON_RELEASE);
+-	g_conninfra_dev_cb = dev_cb;
+-
+-	pmic_mng_register_device();
+-	clock_mng_register_device();
+-
+-	iRet = platform_driver_register(&mtk_conninfra_dev_drv);
+-	if (iRet)
+-		pr_err("Conninfra platform driver registered failed(%d)\n", iRet);
+-	else {
+-		while (atomic_read(&g_hw_init_done) == 0) {
+-			osal_sleep_ms(50);
+-			retry++;
+-			if (__ratelimit(&_rs))
+-				pr_info("g_hw_init_done = 0, retry = %d", retry);
+-		}
+-	}
+-
+-	conninfra_get_phy_addr(&emi_addr, &emi_size);
+-	connectivity_export_conap_scp_init(consys_hw_get_ic_info(CONNSYS_SOC_CHIPID), emi_addr);
+-
+-	INIT_WORK(&ap_resume_work, consys_hw_ap_resume_handler);
+-
+-	conninfra_pm_notifier.notifier_call = conninfra_pm_notifier_callback;
+-	ret = register_pm_notifier(&conninfra_pm_notifier);
+-	if (ret < 0)
+-		pr_notice("%s register_pm_notifier fail %d\n", __func__, ret);
+-
+-	pr_info("[consys_hw_init] result [%d]\n", iRet);
+-
+-	return iRet;
+-}
+-
+-int consys_hw_deinit(void)
+-{
+-	platform_driver_unregister(&mtk_conninfra_dev_drv);
+-	unregister_pm_notifier(&conninfra_pm_notifier);
+-	g_conninfra_dev_cb = NULL;
+-	return 0;
+-}
++int consys_hw_init(struct platform_device *pdev)
++{
++	int ret;
++
++	consys_hw_ops = mt6877_plat_data.hw_ops;
++	ret = consys_reg_mng_init(pdev, &mt6877_plat_data);
++	if (ret)
++		return ret;
++	g_pdev = pdev;
++	g_conninfra_pinctrl_ptr = devm_pinctrl_get(&pdev->dev);
++	conn_hw_env.tcxo_support = of_property_match_string(pdev->dev.of_node,
++						         "tcxo_support", "true") >= 0;
++	osal_sleepable_lock_init(&g_adie_chipid_lock);
++	return 0;
++}
+--- a/drivers/misc/mediatek/connectivity/conninfra/core/conninfra_core.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/core/conninfra_core.c
+@@ -23,7 +23,6 @@
+ #include "msg_thread.h"
+ #include "consys_reg_mng.h"
+ #include "conninfra_conf.h"
+-#include "connectivity_build_in_adapter.h"
+ #if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
+ #include <aee.h>
+ #endif
+@@ -242,27 +241,20 @@
+ 	pr_info("Connsys status: %s", buf);
+ }
+ 
+-static void opfunc_vcn_control_internal(unsigned int drv_type, bool on)
+-{
+-	/* VCNx enable */
+-	switch (drv_type) {
+-	case CONNDRV_TYPE_BT:
+-		consys_hw_bt_power_ctl(on);
+-		break;
+-	case CONNDRV_TYPE_FM:
+-		consys_hw_fm_power_ctl(on);
+-		break;
+-	case CONNDRV_TYPE_GPS:
+-		consys_hw_gps_power_ctl(on);
+-		break;
+-	case CONNDRV_TYPE_WIFI:
+-		consys_hw_wifi_power_ctl(on);
+-		break;
+-	default:
+-		pr_err("Wrong parameter: drv_type(%d)\n", drv_type);
+-		break;
+-	}
+-}
++static int opfunc_vcn_control_internal(unsigned int type, bool on)
++{
++	switch (type) {
++	case CONNDRV_TYPE_BT:
++		return consys_hw_bt_power_ctl(on);
++	case CONNDRV_TYPE_WIFI:
++		return consys_hw_wifi_power_ctl(on);
++	case CONNDRV_TYPE_GPS:
++		/* GPS uses only the common VCN18/13 supply. */
++		return 0;
++	default:
++		return -EOPNOTSUPP;
++	}
++}
+ 
+ static int opfunc_power_on_internal(unsigned int drv_type)
+ {
+@@ -306,6 +298,12 @@
+ 		osal_unlock_sleepable_lock(&infra_ctx->core_lock);
+ 		return ret;
+ 	}
++	ret = opfunc_vcn_control_internal(drv_type, true);
++	if (ret) {
++		consys_hw_pwr_off(opfunc_get_current_status() | BIT(drv_type), drv_type);
++		osal_unlock_sleepable_lock(&infra_ctx->core_lock);
++		return ret;
++	}
+ 	if (g_conninfra_ctx.infra_drv_status == DRV_STS_POWER_OFF) {
+ 		g_conninfra_ctx.infra_drv_status = DRV_STS_POWER_ON;
+ 		ret = consys_hw_enable_power_dump();
+@@ -318,9 +316,6 @@
+ 
+ 	g_conninfra_ctx.drv_inst[drv_type].drv_status = DRV_STS_POWER_ON;
+ 
+-	/* VCNx enable */
+-	opfunc_vcn_control_internal(drv_type, true);
+-
+ 	pr_info("[Conninfra Pwr On] BT=[%d] FM=[%d] GPS=[%d] WF=[%d]",
+ 			infra_ctx->drv_inst[CONNDRV_TYPE_BT].drv_status,
+ 			infra_ctx->drv_inst[CONNDRV_TYPE_FM].drv_status,
+@@ -370,6 +365,7 @@
+ 		atomic_set(&g_conninfra_ctx.power_dump_enable, 0);
+ 		if (g_conninfra_ctx.infra_drv_status == DRV_STS_POWER_OFF) {
+ 			pr_warn("Connsys already off, do nothing for force off\n");
++			osal_unlock_sleepable_lock(&infra_ctx->core_lock);
+ 			return 0;
+ 		}
+ 		/* Turn off subsys VCN and update record */
+@@ -408,7 +404,12 @@
+ 			atomic_set(&g_conninfra_ctx.power_dump_enable, 0);
+ 		/* POWER OFF SEQUENCE */
+ 		/* VCNx disable */
+-		opfunc_vcn_control_internal(drv_type, false);
++		ret = opfunc_vcn_control_internal(drv_type, false);
++		if (ret) {
++			infra_ctx->drv_inst[drv_type].drv_status = DRV_STS_POWER_ON;
++			osal_unlock_sleepable_lock(&infra_ctx->core_lock);
++			return ret;
++		}
+ 
+ 		conninfra_core_wake_lock_get();
+ 		ret = consys_hw_pwr_off(curr_status, drv_type);
+@@ -2175,18 +2176,21 @@
+                                conninfra_core_cb_opfunc, CONNINFRA_CB_OPID_MAX);
+ 	if (ret) {
+ 		pr_err("callback msg thread init fail(%d)\n", ret);
+-		return -1;
++		msg_thread_deinit(&infra_ctx->msg_ctx);
++		return ret;
+ 	}
+ 	/* init subsys drv state */
+ 	for (i = 0; i < CONNDRV_TYPE_MAX; i++) {
+-		ret += msg_thread_init(&infra_ctx->drv_inst[i].msg_ctx,
++		ret = msg_thread_init(&infra_ctx->drv_inst[i].msg_ctx,
+ 				drv_thread_name[i], infra_subdrv_opfunc,
+ 				INFRA_SUBDRV_OPID_MAX);
+-	}
+-
+-	if (ret) {
+-		pr_err("subsys callback thread init fail.\n");
+-		return -1;
++		if (ret) {
++			while (i--)
++				msg_thread_deinit(&infra_ctx->drv_inst[i].msg_ctx);
++			msg_thread_deinit(&infra_ctx->cb_ctx);
++			msg_thread_deinit(&infra_ctx->msg_ctx);
++			return ret;
++		}
+ 	}
+ 
+ 	INIT_WORK(&infra_ctx->cal_info.pre_cal_work, conninfra_core_pre_cal_work_handler);
+@@ -2223,7 +2227,7 @@
+ 	osal_sleepable_lock_deinit(&infra_ctx->core_lock);
+ 	osal_wake_lock_deinit(&conninfra_wake_lock);
+ 
+-	connectivity_export_conap_scp_deinit();
++	msg_thread_deinit(&infra_ctx->cb_ctx);
+ 
+ 	return 0;
+ }
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877.c
+@@ -10,9 +10,6 @@
+ #include <linux/math64.h>
+ #include <linux/of.h>
+ #include <linux/types.h>
+-#include <mtk_clkbuf_ctl.h>
+-
+-#include <connectivity_build_in_adapter.h>
+ 
+ #include "osal.h"
+ #include "conninfra.h"
+@@ -27,7 +24,6 @@
+ #include "mt6877_consys_reg_offset.h"
+ #include "mt6877_connsyslog.h"
+ #include "clock_mng.h"
+-#include "coredump_mng.h"
+ 
+ /*******************************************************************************
+ *                         C O M P I L E R   F L A G S
+@@ -59,10 +55,7 @@
+ *                  F U N C T I O N   D E C L A R A T I O N S
+ ********************************************************************************
+ */
+-static int consys_clk_get_from_dts_mt6877(struct platform_device *pdev);
+-static int consys_clock_buffer_ctrl_mt6877(unsigned int enable);
+ static unsigned int consys_soc_chipid_get_mt6877(void);
+-static void consys_clock_fail_dump_mt6877(void);
+ static unsigned int consys_get_hw_ver_mt6877(void);
+ static int consys_thermal_query_mt6877(void);
+ /* Power state relative */
+@@ -80,12 +73,6 @@
+ */
+ 
+ struct consys_hw_ops_struct g_consys_hw_ops_mt6877 = {
+-	/* load from dts */
+-	/* TODO: mtcmos should move to a independent module */
+-	.consys_plt_clk_get_from_dts = consys_clk_get_from_dts_mt6877,
+-
+-	/* clock */
+-	.consys_plt_clock_buffer_ctrl = consys_clock_buffer_ctrl_mt6877,
+ 	.consys_plt_co_clock_type = consys_co_clock_type_mt6877,
+ 
+ 	/* POS */
+@@ -105,7 +92,6 @@
+ 	.consys_plt_is_rc_mode_enable = consys_is_rc_mode_enable_mt6877,
+ 
+ 	/* debug */
+-	.consys_plt_clock_fail_dump = consys_clock_fail_dump_mt6877,
+ 	.consys_plt_get_hw_ver = consys_get_hw_ver_mt6877,
+ 
+ 	.consys_plt_spi_read = consys_spi_read_mt6877,
+@@ -125,22 +111,15 @@
+ 
+ extern struct consys_hw_ops_struct g_consys_hw_ops_mt6877;
+ extern struct consys_reg_mng_ops g_dev_consys_reg_ops_mt6877;
+-extern struct consys_platform_emi_ops g_consys_platform_emi_ops_mt6877;
+-extern struct consys_platform_pmic_ops g_consys_platform_pmic_ops_mt6877;
+-extern struct consys_platform_coredump_ops g_consys_platform_coredump_ops_mt6877;
+ 
+ const struct conninfra_plat_data mt6877_plat_data = {
+ 	.chip_id = PLATFORM_SOC_CHIP,
+ 	.consys_hw_version = CONN_HW_VER,
+ 	.hw_ops = &g_consys_hw_ops_mt6877,
+ 	.reg_ops = &g_dev_consys_reg_ops_mt6877,
+-	.platform_emi_ops = &g_consys_platform_emi_ops_mt6877,
+-	.platform_pmic_ops = &g_consys_platform_pmic_ops_mt6877,
+-	.platform_coredump_ops = &g_consys_platform_coredump_ops_mt6877,
+ 	.connsyslog_config = &g_connsyslog_config,
+ };
+ 
+-static struct clk *clk_scp_conn_main;	/*ctrl conn_power_on/off */
+ static struct consys_plat_thermal_data_mt6877 g_consys_plat_therm_data;
+ 
+ 
+@@ -163,61 +142,11 @@
+ 		return CONNSYS_CLOCK_SCHEMATIC_26M_COTMS;
+ }
+ 
+-int consys_clk_get_from_dts_mt6877(struct platform_device *pdev)
+-{
+-	clk_scp_conn_main = devm_clk_get(&pdev->dev, "conn");
+-	if (IS_ERR(clk_scp_conn_main)) {
+-		pr_err("[CCF]cannot get clk_scp_conn_main clock.\n");
+-		return PTR_ERR(clk_scp_conn_main);
+-	}
+-	pr_debug("[CCF]clk_scp_conn_main=%p\n", clk_scp_conn_main);
+-	return 0;
+-}
+-
+-int consys_platform_spm_conn_ctrl_mt6877(unsigned int enable)
+-{
+-	int ret = 0;
+-
+-	if (enable) {
+-		ret = clk_prepare_enable(clk_scp_conn_main);
+-		if (ret) {
+-			pr_err("Turn on oonn_infra power fail. Ret=%d\n", ret);
+-			return -1;
+-		}
+-	} else {
+-		clk_disable_unprepare(clk_scp_conn_main);
+-	}
+-
+-	return ret;
+-}
+-
+-int consys_clock_buffer_ctrl_mt6877(unsigned int enable)
+-{
+-	/* This function call didn't work now.
+-	 * clock buffer is HW controlled, not SW controlled.
+-	 * Keep this function call to update status.
+-	 */
+-#if (!COMMON_KERNEL_CLK_SUPPORT)
+-	if (enable)
+-		KERNEL_clk_buf_ctrl(CLK_BUF_CONN, true);	/*open XO_WCN*/
+-	else
+-		KERNEL_clk_buf_ctrl(CLK_BUF_CONN, false);	/*close XO_WCN*/
+-#endif
+-	return 0;
+-}
+-
+ unsigned int consys_soc_chipid_get_mt6877(void)
+ {
+ 	return PLATFORM_SOC_CHIP;
+ }
+ 
+-void consys_clock_fail_dump_mt6877(void)
+-{
+-#if defined(KERNEL_clk_buf_show_status_info)
+-	KERNEL_clk_buf_show_status_info();
+-#endif
+-}
+-
+ int consys_enable_power_dump_mt6877(void)
+ {
+ 	/* Return success because sleep count dump is enable on POS */
+@@ -422,24 +351,11 @@
+ 
+ int consys_thermal_query_mt6877(void)
+ {
+-#define THERMAL_DUMP_NUM	11
+-#define LOG_TMP_BUF_SZ		256
+-#define TEMP_SIZE		13
+ #define CONN_GPT2_CTRL_BASE	0x18007000
+ #define CONN_GPT2_CTRL_AP_EN	0x38
+ 
+ 	void __iomem *addr = NULL;
+ 	int cal_val, res = 0;
+-	/* Base: 0x1800_2000, CONN_TOP_THERM_CTL */
+-	const unsigned int thermal_dump_crs[THERMAL_DUMP_NUM] = {
+-		0x00, 0x04, 0x08, 0x0c,
+-		0x10, 0x14, 0x18, 0x1c,
+-		0x20, 0x24, 0x28,
+-	};
+-	char tmp[TEMP_SIZE] = {'\0'};
+-	char tmp_buf[LOG_TMP_BUF_SZ] = {'\0'};
+-	unsigned int i;
+-	unsigned int efuse0, efuse1, efuse2, efuse3;
+ 
+ 	addr = ioremap(CONN_GPT2_CTRL_BASE, 0x100);
+ 	if (addr == NULL) {
+@@ -470,20 +386,6 @@
+ 	cal_val = CONSYS_REG_READ(CONN_THERM_CTL_THERMEN3_ADDR);
+ 	cal_val = (cal_val >> 8) & 0x7f;
+ 
+-	/* thermal debug dump */
+-	efuse0 = CONSYS_REG_READ(CONN_INFRA_SYSRAM_SW_CR_A_DIE_EFUSE_DATA_0);
+-	efuse1 = CONSYS_REG_READ(CONN_INFRA_SYSRAM_SW_CR_A_DIE_EFUSE_DATA_1);
+-	efuse2 = CONSYS_REG_READ(CONN_INFRA_SYSRAM_SW_CR_A_DIE_EFUSE_DATA_2);
+-	efuse3 = CONSYS_REG_READ(CONN_INFRA_SYSRAM_SW_CR_A_DIE_EFUSE_DATA_3);
+-	for (i = 0; i < THERMAL_DUMP_NUM; i++) {
+-		if (snprintf(
+-			tmp, TEMP_SIZE, "[0x%08x]",
+-			CONSYS_REG_READ(CONN_REG_CONN_THERM_CTL_ADDR + thermal_dump_crs[i])) >= 0)
+-			strncat(tmp_buf, tmp, strlen(tmp));
+-	}
+-	pr_info("[%s] efuse:[0x%08x][0x%08x][0x%08x][0x%08x] thermal dump: %s",
+-		__func__, efuse0, efuse1, efuse2, efuse3, tmp_buf);
+-
+ 	res = calculate_thermal_temperature(cal_val);
+ 
+ 	/* GPT2 disable */
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_pos.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_pos.c
+@@ -5,7 +5,6 @@
+ 
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/irqflags.h>
+-#include <connectivity_build_in_adapter.h>
+ 
+ #include "consys_hw.h" /* for semaphore index */
+ /* platform dependent */
+@@ -1187,18 +1186,12 @@
+ {
+ 	bool bt_only = false;
+ 	void __iomem *addr = NULL;
+-	unsigned int curr_wifi = 0;
+-	unsigned int next_wifi = 0;
+-	unsigned int wifi_on = -1;
+ 
+ 	if ((next_status & (~(0x1 << CONNDRV_TYPE_BT))) == 0)
+ 		bt_only = true;
+ 
+ 	connsys_adie_clock_buffer_setting(bt_only);
+ 
+-	curr_wifi = (curr_status & (0x1 << CONNDRV_TYPE_WIFI)) >> CONNDRV_TYPE_WIFI;
+-	next_wifi = (next_status & (0x1 << CONNDRV_TYPE_WIFI)) >> CONNDRV_TYPE_WIFI;
+-	wifi_on = (curr_wifi != next_wifi) ? next_wifi : -1;
+ 
+ 	if (curr_status == 0) {
+ 		/* 1st On */
+@@ -1555,13 +1548,6 @@
+ 		 */
+ 		CONSYS_SET_BIT(CONN_CFG_CONN_INFRA_CFG_PWRCTRL0_ADDR, (0x1 << 0));
+ 
+-	} else {
+-		/* Not first on */
+-		if (wifi_on == 0) { // wifi turn off
+-			// Debug use for vcn13 oc
+-			pr_info("Debug use: wifi power off, dump a-die status\n");
+-			pmic_mng_event_cb(0, 7);
+-		}
+ 	}
+ 	/* !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! */
+ 	/* !!!!!!!!!!!!!!!!!!!!!! CANNOT add code after HERE!!!!!!!!!!!!!!!!!!!!!!!!!! */
+@@ -1783,7 +1769,6 @@
+ #ifndef CONFIG_FPGA_EARLY_PORTING
+ 	if (subsystem == SYS_SPI_TOP && addr == 0x380 && data == 0) {
+ 		pr_info("check who writes 0x380 to 0\n");
+-		BUG_ON(1);
+ 		return CONNINFRA_SPI_OP_FAIL;
+ 	}
+ 
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_consys_reg.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_consys_reg.c
+@@ -616,41 +616,51 @@
+ 
+ int consys_reg_init(struct platform_device *pdev)
+ {
+-	int ret = -1;
+-	struct device_node *node = NULL;
+-	struct consys_reg_base_addr *base_addr = NULL;
+-	struct resource res;
+-	int flag, i = 0;
+-
+-	node = pdev->dev.of_node;
+-	pr_debug("[%s] node=[%p]\n", __func__, node);
+-	if (node) {
+-		for (i = 0; i < CONSYS_BASE_ADDR_MAX; i++) {
+-			base_addr = &conn_reg.reg_base_addr[i];
+-
+-			ret = of_address_to_resource(node, i, &res);
+-			if (ret) {
+-				pr_err("Get Reg Index(%d-%s) failed",
+-						i, consys_base_addr_index_to_str[i]);
+-				continue;
+-			}
+-
+-			base_addr->phy_addr = res.start;
+-			base_addr->vir_addr =
+-				(unsigned long) of_iomap(node, i);
+-			of_get_address(node, i, &(base_addr->size), &flag);
+-
+-			pr_debug("Get Index(%d-%s) phy(0x%zx) baseAddr=(0x%zx) size=(0x%zx)",
+-				i, consys_base_addr_index_to_str[i], base_addr->phy_addr,
+-				base_addr->vir_addr, base_addr->size);
+-		}
+-
+-	} else {
+-		pr_err("[%s] can't find CONSYS compatible node\n", __func__);
+-		return ret;
+-	}
+-	return 0;
+-
++	static const struct { u32 addr, size; } layout[] = {
++		{ 0x18000000, 0x470 },
++		{ 0x18001000, 0x658 },
++		{ 0x18009000, 0xa08 },
++		{ 0x1800e000, 0x3d8 },
++		{ 0x18060000, 0x460 },
++		{ 0x10001000, 0xfb8 },
++		{ 0x10005000, 0x718 },
++		{ 0x10006000, 0xfb0 },
++		{ 0x10007000, 0x51c },
++		{ 0x18005000, 0x204 },
++		{ 0x18052800, 0x1000 },
++		{ 0x18003000, 0x128 },
++		{ 0x18070000, 0x8004 },
++		{ 0x18004000, 0x22c },
++		{ 0x11ea0000, 0xa14 },
++		{ 0x18002000, 0x2c },
++		{ 0x1802e000, 0x4c },
++	};
++	struct consys_reg_base_addr *base;
++	struct resource res;
++	int i, ret;
++
++	BUILD_BUG_ON(ARRAY_SIZE(layout) != CONSYS_BASE_ADDR_MAX);
++	for (i = 0; i < ARRAY_SIZE(layout); i++) {
++		base = &conn_reg.reg_base_addr[i];
++		ret = of_address_to_resource(pdev->dev.of_node, i, &res);
++		if (ret)
++			goto release;
++		if (res.start != layout[i].addr || resource_size(&res) != layout[i].size) {
++			ret = -EINVAL;
++			goto release;
++		}
++		base->phy_addr = res.start;
++		base->size = resource_size(&res);
++		base->vir_addr = (unsigned long)of_iomap(pdev->dev.of_node, i);
++		if (!base->vir_addr) {
++			ret = -ENOMEM;
++			goto release;
++		}
++	}
++	return 0;
++release:
++	consys_reg_deinit();
++	return ret;
+ }
+ 
+ static int consys_reg_deinit(void)
+--- a/drivers/misc/mediatek/connectivity/conninfra/conf/conninfra_conf.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/conf/conninfra_conf.c
+@@ -14,6 +14,7 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME "@(%s:%d) " fmt, __func__, __LINE__
+ 
+ #include <linux/firmware.h>
++#include "consys_hw.h"
+ #include "conninfra_conf.h"
+ 
+ /*******************************************************************************
+@@ -516,34 +517,18 @@
+ 
+ static int platform_request_firmware(char *patch_name, osal_firmware **ppPatch)
+ {
+-	int ret;
+-	osal_firmware *fw = NULL;
+-
+-	if (!ppPatch) {
+-		pr_err("invalid ppBufptr!\n");
+-		return -1;
+-	}
+-
+-	*ppPatch = NULL;
+-	do {
+-		ret = request_firmware((const struct firmware **)&fw,
+-							patch_name, NULL);
+-		if (ret == -EAGAIN) {
+-			pr_err("failed to open or read!(%s), retry again!\n",
+-						patch_name);
+-			osal_sleep_ms(100);
+-		}
+-	} while (ret == -EAGAIN);
+-	if (ret != 0) {
+-		pr_err("failed to open or read!(%s)\n", patch_name);
+-		release_firmware(fw);
+-		return -1;
+-	}
+-	pr_debug("loader firmware %s  ok!!\n", patch_name);
+-	ret = 0;
+-	*ppPatch = fw;
+-
+-	return ret;
++	const struct firmware *fw;
++	int ret;
++
++	ret = request_firmware(&fw, patch_name, &get_consys_device()->dev);
++	if (ret)
++		return ret;
++	if (!fw->size || fw->size > SZ_64K) {
++		release_firmware(fw);
++		return -EINVAL;
++	}
++	*ppPatch = (osal_firmware *)fw;
++	return 0;
+ }
+ 
+ static int platform_release_firmware(osal_firmware **ppPatch)

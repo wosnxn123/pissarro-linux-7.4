@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Rely gen4m built for the integrated SOC5_0 AXI/HE80 part, not a PCIe card.
+ccflags-y += -DLINUX -DSOC5_0 -D_HIF_AXI=1 -DCONFIG_MTK_WIFI_HE80 \
+	-DCFG_ENABLE_WAKE_LOCK=1 -DCFG_BUILT_IN_DRIVER=1 -DCFG_ENABLE_UNIFY_WIPHY=1 \
+	-DCFG_POWER_ON_DOWNLOAD_EMI_ROM_PATCH=1 -DCFG_ROM_PATCH_NO_SEM_CTRL=1 \
+	-DCFG_DOWNLOAD_DYN_MEMORY_MAP=1 -DCFG_MTK_ANDROID_EMI=1 -DCFG_MTK_ANDROID_WMT=1 \
+	-DCFG_ANDORID_CONNINFRA_SUPPORT=1 -DCFG_SUPPORT_CONNINFRA=1 \
+	-DCFG_SUPPORT_PRE_ON_PHY_ACTION=1 -DCFG_SUPPORT_POWER_THROTTLING=1 \
+	-DCFG_SUPPORT_CONNAC2X=1 -DCFG_SUPPORT_CONNAC2X_2x2=1 \
+	-DCFG_SUPPORT_802_11AX=1 -DCFG_SUPPORT_TWT=1 -DCFG_SUPPORT_DUAL_STA=1 \
+	-DCFG_WIFI_IP_SET=1 -DCFG_SUPPORT_SINGLE_SKU_LOCAL_DB=1 \
+	-DCFG_DRIVER_INITIAL_RUNNING_MODE=3 -DCFG_SUPPORT_PASSPOINT=1 -DDBG=0 \
+	-DCONFIG_NUM_OF_WFDMA_RX_RING=3 -DCONFIG_NUM_OF_WFDMA_TX_RING=0 \
+	-DCFG_MTK_MDDP_SUPPORT=0 -DCFG_ANDORID_CONNINFRA_COREDUMP_SUPPORT=0 \
+	-DCFG_SUPPORT_TSF_USING_BOOTTIME=1 -DARP_MONITER_ENABLE=1 \
+	-I$(src)/os -I$(src)/os/linux/include -I$(src)/os/linux/hif/axi/include \
+	-I$(src)/os/linux/hif/common/include -I$(src)/include -I$(src)/include/nic \
+	-I$(src)/include/mgmt -I$(src)/include/chips -I$(src)/include/dvt \
+	-I$(src)/../../adaptor -I$(srctree)/net
+
+obj-y += common/dump.o common/wlan_lib.o common/wlan_oid.o common/debug.o \
+	common/wlan_he.o common/wlan_p2p.o
+obj-y += $(addprefix nic/,nic.o nic_tx.o nic_rx.o nic_txd_v1.o nic_rxd_v1.o \
+	nic_txd_v2.o nic_rxd_v2.o nic_pwr_mgt.o nic_rate.o cmd_buf.o que_mgt.o \
+	nic_cmd_event.o nic_umac.o nic_ext_cmd_event.o p2p_nic.o)
+obj-y += $(addprefix os/linux/,gl_init.o gl_kal.o gl_rst.o gl_cfg80211.o gl_vendor.o \
+	platform.o gl_p2p.o gl_p2p_cfg80211.o gl_p2p_init.o gl_p2p_kal.o \
+	plat/mt6877/plat_priv.o hif/axi/axi.o hif/common/hal_pdma.o \
+	hif/common/kal_pdma.o hif/common/dbg_pdma.o hif/common/sw_wfdma.o)
+obj-y += $(addprefix mgmt/,ais_fsm.o aaa_fsm.o assoc.o auth.o bss.o cnm.o \
+	cnm_timer.o cnm_mem.o hem_mbox.o mib.o privacy.o rate.o rlm.o rlm_domain.o \
+	reg_rule.o rlm_obss.o rlm_protection.o rrm.o rsn.o saa_fsm.o scan.o scan_fsm.o \
+	swcr.o roaming_fsm.o tkip_mic.o hs20.o tdls.o wnm.o qosmap.o ap_selection.o \
+	wmm.o thrm.o mscs.o ie_sort.o stats.o he_ie.o he_rlm.o twt_req_fsm.o twt.o \
+	twt_planner.o p2p_dev_fsm.o p2p_dev_state.o p2p_role_fsm.o p2p_role_state.o \
+	p2p_func.o p2p_scan.o p2p_ie.o p2p_rlm.o p2p_assoc.o p2p_bss.o p2p_rlm_obss.o \
+	p2p_fsm.o wapi.o pissarro_ie.o)
+obj-y += $(addprefix chips/common/,cmm_asic_connac.o dbg_connac.o dbg_connac2x.o \
+	cmm_asic_connac2x.o pre_cal.o fw_dl.o)
+obj-y += chips/soc5_0/soc5_0.o chips/soc5_0/dbg_soc5_0.o chips/soc5_0/hal_dmashdl_soc5_0.o

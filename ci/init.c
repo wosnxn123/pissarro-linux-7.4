@@ -37,6 +37,43 @@ static void fail(const char *message)
 
 #include "../port/nfc/check_pn553.h"
 #include "../port/haptic/check_haptic.h"
+#include "../port/radio/linux/drivers/misc/mediatek/connectivity/common/pissarro_radio_memory.h"
+#include "../port/radio/linux/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/pissarro_ie.h"
+
+static void check_radios(void)
+{
+	unsigned char vendor[] = { 0x00, 0x50, 0xf2, 1 };
+	unsigned char ies[] = { 1, 0, 221, 4, 0, 0x50, 0xf2, 4, 221, 4, 0, 0x50, 0xf2, 1 };
+	unsigned char overrun[] = { 1, 255, 221, 4, 0, 0x50, 0xf2, 1 };
+
+	if (!radio_window_valid(RADIO_CONN, 0x50000000, 0x780000) ||
+	    !radio_window_valid(RADIO_WIFI, 0x82000000, 0xf20000) ||
+	    !radio_window_valid(RADIO_GPS, 0xbff00000, 0x100000) ||
+	    radio_window_valid(RADIO_WIFI, 0x82100000, 0xf20000) ||
+	    radio_window_valid(RADIO_GPS, 0xc0000000, 0x100000) ||
+	    radio_window_valid(RADIO_CONN, 0x50000000, 0x100000) ||
+	    radio_window_valid(RADIO_CONN, 0x8f900000, 0x780000) ||
+	    !radio_conn_range(0x77ffff, 1) || radio_conn_range(0x77ffff, 2) ||
+	    radio_conn_range(0x100, ~0U) || radio_conn_range(0x100, 0))
+		fail("MT6877 radio memory owners and spans");
+	for (unsigned int i = 0; i < 16; i++) {
+		unsigned int shift = i % 8 * 3;
+		unsigned int gps = (i == 0 || i == 2) ? 0 : 5;
+
+		if (((radio_emi_permissions(RADIO_GPS, i / 8) >> shift) & 7) != gps ||
+		    ((radio_emi_permissions(RADIO_CONN, i / 8) >> shift) & 7) != (i == 3 ? 0 : gps) ||
+		    ((radio_emi_permissions(RADIO_WIFI, i / 8) >> shift) & 7) != 5)
+			fail("MT6877 EMI MPU domains");
+	}
+	if (pissarro_ie(ies, sizeof(ies), 221, vendor) != ies + 8 ||
+	    pissarro_ie(ies, sizeof(ies) - 1, 221, vendor) ||
+	    pissarro_ie(overrun, sizeof(overrun), 221, vendor) ||
+	    pissarro_ie(ies, 1, 1, NULL) || pissarro_ie(ies, sizeof(ies), 1, NULL) != ies)
+		fail("gen4m variable-length IE bounds");
+	if (!access("/sys/class/misc/conninfra_dev", F_OK) || !access("/sys/class/stpbt", F_OK))
+		fail("MT6635 must not activate on QEMU virt");
+	puts("MT6635 EMI, GNSS, Wi-Fi DMA windows, vendor IEs and board-only activation passed");
+}
 
 static void check_source(void)
 {
@@ -505,6 +542,7 @@ int main(void)
 	load_module("/lk_scanout.ko", "");
 	check_goodix();
 	check_pn553();
+	check_radios();
 	check_haptic();
 	check_program("/irtx64");
 	check_program("/irtx32");

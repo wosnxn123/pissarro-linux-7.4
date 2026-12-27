@@ -195,6 +195,7 @@ THERMISTORS
     source port/nfc/check_board.sh
     source port/haptic/check_board.sh
     source port/audio/check_board.sh
+    source port/radio/check_board.sh
     expect s "$pmic/keys" compatible 'mediatek,mt6359p-keys mediatek,mt6359-keys'
     expect i "$pmic/keys" mediatek,long-press-mode 1
     expect i "$pmic/keys" power-off-time-sec 8

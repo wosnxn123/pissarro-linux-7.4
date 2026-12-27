@@ -1,0 +1,63 @@
+From: Pissarro Linux port
+Subject: [PATCH] mediatek: connect the MT6877 combo RF power island
+
+Rely's clk-mt6877-pg.c uses two ordered AXI protection writes and
+checks only the SET acknowledgements. Do not turn on the chip until
+both MT6359P common rails are available.
+
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -91,6 +91,14 @@
+ 
+ 	  If unsure, select N.
+ 
++config MT6877_CONNECTIVITY
++	bool "Xiaomi Pissarro MT6877 connectivity"
++	depends on ARCH_MEDIATEK && ARM64 && OF_RESERVED_MEM && PM
++	depends on MTK_SCPSYS_PM_DOMAINS && REGULATOR_MT6359 && BT && CFG80211
++	help
++	  Build the MT6635 combo, GNSS data link, AP BTIF and gen4m WLAN
++	  for stock Android, with no dependency on the old 4.14 modules.
++
+ source "drivers/misc/mediatek/teei/400/Kconfig"
+ 
+ config TI_FPC202
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -17,6 +17,7 @@
+ obj-$(CONFIG_PHANTOM)		+= phantom.o
+ obj-$(CONFIG_RPMB)		+= rpmb-core.o
+ obj-$(CONFIG_MICROTRUST_TEE_SUPPORT)	+= mediatek/teei/400/
++obj-$(CONFIG_MT6877_CONNECTIVITY)	+= mediatek/btif/ mediatek/connectivity/
+ obj-$(CONFIG_QCOM_COINCELL)	+= qcom-coincell.o
+ obj-$(CONFIG_QCOM_FASTRPC)	+= fastrpc.o
+ obj-$(CONFIG_SENSORS_BH1770)	+= bh1770glc.o
+--- a/drivers/pmdomain/mediatek/mt6877-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mt6877-pm-domains.h
+@@ -20,6 +20,7 @@
+ 	MT6877_POWER_DOMAIN_MFG4,
+ 	MT6877_POWER_DOMAIN_MFG5,
+ 	MT6877_POWER_DOMAIN_AUDIO,
++	MT6877_POWER_DOMAIN_CONN,
+ 	MT6877_POWER_DOMAIN_NR,
+ };
+ 
+@@ -95,6 +96,18 @@
+ 			BUS_PROT_WR_IGN(INFRA, BIT(4), 0x714, 0x718, 0x724),
+ 		},
+ 	},
++	[MT6877_POWER_DOMAIN_CONN] = {
++		.name = "conn",
++		.sta_mask = BIT(1),
++		.ctl_offs = 0x0e04,
++		.pwr_sta_offs = 0x0ef0,
++		.pwr_sta2nd_offs = 0x0ef4,
++		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
++		.bp_cfg = {
++			BUS_PROT_WR_IGN(INFRA, BIT(13) | BIT(18), 0x2a0, 0x2a4, 0x228),
++			BUS_PROT_WR_IGN(INFRA, BIT(14) | BIT(19), 0x2a0, 0x2a4, 0x228),
++		},
++	},
+ };
+ 
+ static enum scpsys_bus_prot_block mt6877_protect[] = { BUS_PROT_BLOCK_INFRA };

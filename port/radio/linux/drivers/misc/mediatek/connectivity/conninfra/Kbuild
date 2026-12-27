@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -DCONNINFRA_DBG_SUPPORT=0 -DCONNINFRA_PLAT_BUILD_MODE=3 \
+	-DMTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE=1 -DCONNINFRA_PLAT_ALPS=1 \
+	-I$(src)/base/include -I$(src)/core/include -I$(src)/conf/include \
+	-I$(src)/platform/include -I$(src)/platform/mt6877/include \
+	-I$(src)/platform/mt6877/include/CODA \
+	-I$(src)/debug_utility/connsyslog -I$(src)/debug_utility/connsyslog/platform/include
+obj-y += base/ring.o base/osal.o base/msg_thread.o core/conninfra_core.o \
+	src/conninfra.o conf/conninfra_conf.o platform/consys_hw.o \
+	platform/consys_reg_mng.o platform/mt6877/mt6877.o \
+	platform/mt6877/mt6877_consys_reg.o platform/mt6877/mt6877_pos.o \
+	debug_utility/connsyslog/ring_emi.o debug_utility/connsyslog/connsyslog.o \
+	debug_utility/metlog/metlog.o pissarro.o mt6359-radio.o

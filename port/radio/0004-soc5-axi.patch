@@ -1,0 +1,762 @@
+From: Pissarro Linux port
+Subject: [PATCH] gen4m: constrain firmware, calibration and TX to the SOC5 AXI resources
+
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/config.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/config.h
+@@ -229,13 +229,12 @@
+ 
+ #define CFG_SUPPORT_WAPI	1
+ 
+-/* Enable QA Tool Support */
+-#define CFG_SUPPORT_QA_TOOL	1
++#define CFG_SUPPORT_QA_TOOL 0
+ 
+ /* Enable TX BF Support */
+ #define CFG_SUPPORT_TX_BF	1
+ 
+-#define CFG_SUPPORT_TX_BF_FPGA	1
++#define CFG_SUPPORT_TX_BF_FPGA 0
+ 
+ /* Enable MU MIMO Support */
+ #define CFG_SUPPORT_MU_MIMO	1
+@@ -582,7 +581,7 @@
+ 
+ /* debug which packet wake up host */
+ #define CFG_SUPPORT_WAKEUP_REASON_DEBUG         1
+-#define CFG_MODIFY_TX_POWER_BY_BAT_VOLT         1
++#define CFG_MODIFY_TX_POWER_BY_BAT_VOLT 0
+ 
+ #define CFG_INIT_POWER_SAVE_PROF		ENUM_PSP_FAST_SWITCH
+ 
+@@ -1133,7 +1132,7 @@
+  * Value of scan cache result
+  *------------------------------------------------------------------------------
+  */
+-#define CFG_SUPPORT_SCAN_CACHE_RESULT      (1)
++#define CFG_SUPPORT_SCAN_CACHE_RESULT 0
+ #define CFG_SCAN_CACHE_RESULT_PERIOD       (7000)	/* Unit: ms */
+ #define CFG_SCAN_CACHE_MIN_CHANNEL_NUM     (10)
+ 
+@@ -1161,9 +1160,9 @@
+  * Flags of Sniffer SUPPORT
+  *------------------------------------------------------------------------------
+  */
+-#define CFG_SUPPORT_SNIFFER                 1
++#define CFG_SUPPORT_SNIFFER 0
+ 
+-#define WLAN_INCLUDE_PROC                   1
++#define WLAN_INCLUDE_PROC 0
+ 
+ #if CFG_TC10_FEATURE
+ #define WLAN_INCLUDE_SYS                   1
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/common/pre_cal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/common/pre_cal.c
+@@ -12,6 +12,7 @@
+  *******************************************************************************
+  */
+ #include "precomp.h"
++#include "pissarro_radio_memory.h"
+ #include "connfem_api.h"
+ 
+ /*******************************************************************************
+@@ -53,83 +54,43 @@
+ 	uint32_t u4Status = WLAN_STATUS_FAILURE;
+ 
+ #if CFG_MTK_ANDROID_EMI
+-	uint8_t __iomem *pucEmiBaseAddr = NULL;
+-
+-	if (!gConEmiPhyBaseFinal) {
+-		DBGLOG(INIT, ERROR,
+-		       "gConEmiPhyBaseFinal invalid\n");
+-		return u4Status;
+-	}
+-
+-	request_mem_region(gConEmiPhyBaseFinal, gConEmiSizeFinal, "WIFI-EMI");
+-	kalSetEmiMpuProtection(gConEmiPhyBaseFinal, false);
+-	pucEmiBaseAddr = ioremap(gConEmiPhyBaseFinal, gConEmiSizeFinal);
+-	DBGLOG(INIT, INFO,
+-	       "backupEMI(%d),gConEmiPhyBaseFinal(0x%x),gConEmiSizeFinal(0x%X),pucEmiBaseAddr(0x%x)\n",
+-	       backupEMI, gConEmiPhyBaseFinal, gConEmiSizeFinal,
+-	       pucEmiBaseAddr);
+-
+-	do {
+-		if (!pucEmiBaseAddr) {
+-			DBGLOG(INIT, ERROR, "ioremap failed\n");
+-			break;
+-		}
+-
+-		if (backupEMI == TRUE) {
+-			if (gEmiCalResult != NULL) {
+-				kalMemFree(gEmiCalResult,
+-					VIR_MEM_TYPE,
+-					gEmiCalSize);
+-				gEmiCalResult = NULL;
+-			}
+-
+-			gEmiCalOffset = pCalEvent->u4EmiAddress &
+-				WIFI_EMI_ADDR_MASK;
+-			gEmiCalSize = pCalEvent->u4EmiLength;
+-
+-			if (gEmiCalSize == 0) {
+-				DBGLOG(INIT, ERROR, "gEmiCalSize 0\n");
+-				break;
+-			}
+-
+-			gEmiCalResult = kalMemAlloc(gEmiCalSize, VIR_MEM_TYPE);
+-
+-			if (gEmiCalResult == NULL) {
+-				DBGLOG(INIT, ERROR,
+-					"gEmiCalResult kalMemAlloc NULL\n");
+-				break;
+-			}
+-
+-			kalMemCopyFromIo(gEmiCalResult,
+-				(pucEmiBaseAddr + gEmiCalOffset),
+-				gEmiCalSize);
+-
+-			u4Status = WLAN_STATUS_SUCCESS;
+-			break;
+-		}
+-
+-		/* else, put calibration data to EMI */
+-
+-		if (gEmiCalResult == NULL) {
+-			DBGLOG(INIT, ERROR, "gEmiCalResult NULL\n");
+-			break;
+-		}
+-
+-		if (gEmiCalUseEmiData == TRUE) {
+-			DBGLOG(INIT, INFO, "No Write back to EMI\n");
+-			break;
+-		}
+-
+-		kalMemCopyToIo((pucEmiBaseAddr + gEmiCalOffset),
+-			gEmiCalResult,
+-			gEmiCalSize);
+-
+-		u4Status = WLAN_STATUS_SUCCESS;
+-	} while (FALSE);
+-
+-	kalSetEmiMpuProtection(gConEmiPhyBaseFinal, true);
+-	iounmap(pucEmiBaseAddr);
+-	release_mem_region(gConEmiPhyBaseFinal, gConEmiSizeFinal);
++	uint32_t off = gEmiCalOffset, size = gEmiCalSize;
++	void __iomem *mapping;
++	uint8_t *result;
++
++	if (!radio_window_valid(RADIO_CONN, gConEmiPhyBaseFinal, gConEmiSizeFinal))
++		return WLAN_STATUS_FAILURE;
++	if (backupEMI) {
++		if (!pCalEvent)
++			return WLAN_STATUS_FAILURE;
++		off = pCalEvent->u4EmiAddress & WIFI_EMI_ADDR_MASK;
++		size = pCalEvent->u4EmiLength;
++	} else if (!gEmiCalResult || gEmiCalUseEmiData) {
++		return WLAN_STATUS_FAILURE;
++	}
++	if (!radio_conn_range(off, size))
++		return WLAN_STATUS_FAILURE;
++	mapping = ioremap(gConEmiPhyBaseFinal + off, size);
++	if (!mapping)
++		return WLAN_STATUS_FAILURE;
++	if (backupEMI) {
++		result = kalMemAlloc(size, VIR_MEM_TYPE);
++		if (!result) {
++			iounmap(mapping);
++			return WLAN_STATUS_RESOURCES;
++		}
++		memcpy_fromio(result, mapping, size);
++		if (gEmiCalResult) {
++			kalMemFree(gEmiCalResult, VIR_MEM_TYPE, gEmiCalSize);
++		}
++		gEmiCalOffset = off;
++		gEmiCalSize = size;
++		gEmiCalResult = result;
++	} else {
++		memcpy_toio(mapping, gEmiCalResult, size);
++	}
++	iounmap(mapping);
++	u4Status = WLAN_STATUS_SUCCESS;
+ #endif /* CFG_MTK_ANDROID_EMI */
+ 	return u4Status;
+ }
+@@ -138,6 +99,8 @@
+ {
+ 	uint32_t u4Status = WLAN_STATUS_FAILURE;
+ 
++	if (!gEmiCalResult || gEmiCalSize < 2052 || !radio_conn_range(gEmiGetCalOffset, 2052))
++		return WLAN_STATUS_FAILURE;
+ 	/* Shift 4 for bypass Cal result CRC */
+ 	*pEmiCalOffset = gEmiGetCalOffset + 0x4;
+ 
+@@ -198,6 +161,8 @@
+ 			break;
+ 		}
+ 
++		if (u4RxPktLength < u4EventSize)
++			break;
+ 		prInitEvent = (struct INIT_WIFI_EVENT *)
+ 			(aucBuffer + prChipInfo->rxd_size);
+ 
+@@ -246,13 +211,9 @@
+ 				prPhyEvent->ucStatus ==
+ 				HAL_PHY_ACTION_STATUS_RECAL)) {
+ 
+-				/* Get Emi address and send to Conninfra */
+-				gEmiGetCalOffset = prPhyEvent->u4EmiAddress &
+-					WIFI_EMI_ADDR_MASK;
+-
+-				/* read from EMI, backup in driver */
+-				wlanAccessCalibrationEMI(prPhyEvent,
+-					TRUE);
++				if (wlanAccessCalibrationEMI(prPhyEvent, TRUE) != WLAN_STATUS_SUCCESS)
++					break;
++				gEmiGetCalOffset = gEmiCalOffset;
+ 			}
+ 
+ 			u4Status = WLAN_STATUS_SUCCESS;
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/common/fw_dl.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/common/fw_dl.c
+@@ -62,6 +62,7 @@
+  *******************************************************************************
+  */
+ #include "precomp.h"
++#include "pissarro_radio_memory.h"
+ 
+ /*******************************************************************************
+  *                              C O N S T A N T S
+@@ -256,6 +257,10 @@
+ 	uint8_t *img_ptr;
+ 	uint32_t num_of_region, i;
+ 
++	target->patch_region = NULL;
++	target->num_of_region = 0;
++	if (u4FwImageFileLength < sizeof(*prPatchFormat) + sizeof(*glo_desc))
++		return;
+ 	/* patch header */
+ 	img_ptr = pvFwImageMapFile;
+ 	prPatchFormat = (struct PATCH_FORMAT_V2_T *)img_ptr;
+@@ -285,10 +290,10 @@
+ 			num_of_region,
+ 			be2cpu32(glo_desc->subsys));
+ 
+-	if (num_of_region < 0) {
+-		DBGLOG(INIT, WARN, "parse patch failed! num_of_region < 0.\n");
+-		return;
+-	}
++	if (!num_of_region || num_of_region > U8_MAX ||
++	    num_of_region > (u4FwImageFileLength - sizeof(*prPatchFormat) -
++			     sizeof(*glo_desc)) / sizeof(*sec_map))
++		return;
+ 
+ 	/* section map */
+ 	img_ptr += sizeof(struct PATCH_GLO_DESC);
+@@ -319,12 +324,20 @@
+ 
+ 		if ((section_type & PATCH_SEC_TYPE_MASK) ==
+ 			PATCH_SEC_TYPE_BIN_INFO) {
++			uint32_t off = be2cpu32(sec_map->section_offset);
++			uint32_t bytes = be2cpu32(sec_map->bin_info_spec.dl_size);
++
++			if (!bytes || off > u4FwImageFileLength || bytes > u4FwImageFileLength - off) {
++				kalMemFree(target->patch_region, PHY_MEM_TYPE,
++					   num_of_region * sizeof(*region));
++				target->patch_region = NULL;
++				target->num_of_region = 0;
++				return;
++			}
+ 			region->img_dest_addr =
+ 				be2cpu32(sec_map->bin_info_spec.dl_addr);
+-			region->img_size =
+-				be2cpu32(sec_map->bin_info_spec.dl_size);
+-			region->img_ptr = pvFwImageMapFile +
+-				be2cpu32(sec_map->section_offset);
++			region->img_size = bytes;
++			region->img_ptr = pvFwImageMapFile + off;
+ 
+ 			DBGLOG(INIT, INFO,
+ 				"\tTarget address: 0x%x, length: 0x%x\n",
+@@ -392,12 +405,8 @@
+ 	uint32_t u4Status = WLAN_STATUS_SUCCESS;
+ 
+ 	num_of_region = target->num_of_region;
+-	if (num_of_region < 0) {
+-		DBGLOG(INIT, ERROR,
+-			"Firmware download num_of_region < 0 !\n");
+-		u4Status = WLAN_STATUS_FAILURE;
+-		goto out;
+-	}
++	if (!num_of_region || !target->patch_region)
++		return WLAN_STATUS_FAILURE;
+ 
+ 
+ 	for (i = 0; i < num_of_region; i++) {
+@@ -432,7 +441,8 @@
+ 					WLAN_STATUS_SUCCESS) {
+ 				DBGLOG(INIT, ERROR,
+ 					"Firmware scatter download failed!\n");
+-				return WLAN_STATUS_FAILURE;
++				u4Status = WLAN_STATUS_FAILURE;
++				goto out;
+ 			}
+ 		}
+ 	}
+@@ -453,29 +463,14 @@
+ 	uint8_t __iomem *pucEmiBaseAddr = NULL;
+ 	uint32_t u4Offset = u4DestAddr & WIFI_EMI_ADDR_MASK;
+ 
+-	if (!gConEmiPhyBaseFinal) {
+-		DBGLOG(INIT, ERROR,
+-		       "Consys emi memory address gConEmiPhyBaseFinal invalid\n");
+-		return WLAN_STATUS_FAILURE;
+-	}
+-
+-	request_mem_region(gConEmiPhyBaseFinal, gConEmiSizeFinal, "WIFI-EMI");
+-	kalSetEmiMpuProtection(gConEmiPhyBaseFinal, false);
+-	pucEmiBaseAddr = ioremap(gConEmiPhyBaseFinal, gConEmiSizeFinal);
+-	DBGLOG_LIMITED(INIT, INFO,
+-	       "EmiPhyBase:0x%llx offset:0x%x, ioremap region 0x%lX @ 0x%lX\n",
+-	       (uint64_t)gConEmiPhyBaseFinal, u4Offset, gConEmiSizeFinal,
+-	       pucEmiBaseAddr);
+-	if (!pucEmiBaseAddr) {
+-		DBGLOG(INIT, ERROR, "ioremap failed\n");
+-		return WLAN_STATUS_FAILURE;
+-	}
+-
+-	kalMemCopyToIo((pucEmiBaseAddr + u4Offset), pucStartPtr, u4Len);
+-
+-	kalSetEmiMpuProtection(gConEmiPhyBaseFinal, true);
+-	iounmap(pucEmiBaseAddr);
+-	release_mem_region(gConEmiPhyBaseFinal, gConEmiSizeFinal);
++	if (!pucStartPtr || !radio_window_valid(RADIO_CONN, gConEmiPhyBaseFinal, gConEmiSizeFinal) ||
++	    !radio_conn_range(u4Offset, u4Len))
++		return WLAN_STATUS_FAILURE;
++	pucEmiBaseAddr = ioremap(gConEmiPhyBaseFinal + u4Offset, u4Len);
++	if (!pucEmiBaseAddr)
++		return WLAN_STATUS_FAILURE;
++	memcpy_toio(pucEmiBaseAddr, pucStartPtr, u4Len);
++	iounmap(pucEmiBaseAddr);
+ #endif /* CFG_MTK_ANDROID_EMI */
+ 	return WLAN_STATUS_SUCCESS;
+ }
+@@ -629,6 +624,8 @@
+ 	 * divided firmware download or not
+ 	 */
+ 	if (eDlIdx == IMG_DL_IDX_PATCH) {
++		if (!pvFwImageMapFile || u4FwImageFileLength < sizeof(*prPatchHeader))
++			return WLAN_STATUS_FAILURE;
+ 		prPatchHeader = pvFwImageMapFile;
+ 		if (prPatchHeader->u4PatchVersion == PATCH_VERSION_MAGIC_NUM) {
+ 			wlanImageSectionGetPatchInfoV2(prAdapter,
+@@ -682,6 +679,8 @@
+ 				eDlIdx, &u4Addr,
+ 				&u4Len, &u4DataMode, &fgIsEMIDownload,
+ 				&fgIsNotDownload);
++			if (u4Offset > u4FwImageFileLength || u4Len > u4FwImageFileLength - u4Offset)
++				return WLAN_STATUS_FAILURE;
+ 
+ 			DBGLOG(INIT, TRACE,
+ 			       "DL Offset[%u] addr[0x%08x] len[%u] datamode[0x%08x]\n",
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/soc5_0/soc5_0.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/soc5_0/soc5_0.c
+@@ -18,9 +18,7 @@
+ #include "coda/soc5_0/wf_wfdma_mcu_dma0.h"
+ #include "coda/soc5_0/wf_pse_top.h"
+ #include "hal_dmashdl_soc5_0.h"
+-#include <connectivity_build_in_adapter.h>
+-#include <linux/mfd/mt6359p/registers.h>
+-#include <linux/regmap.h>
++#include "pissarro_radio_memory.h"
+ 
+ #define CFG_SUPPORT_VCODE_VDFS 0
+ 
+@@ -566,8 +564,6 @@
+ 	.coantVFE28En = wlanCoAntVFE28En,
+ 	.coantVFE28Dis = wlanCoAntVFE28Dis,
+ #if (CFG_SUPPORT_CONNINFRA == 1)
+-	.coexpccifon = wlanConnacPccifon,
+-	.coexpccifoff = wlanConnacPccifoff,
+ 	.get_sw_interrupt_status = soc5_0_get_sw_interrupt_status,
+ 	.chip_capability = BIT(CHIP_CAPA_FW_LOG_TIME_SYNC),
+ #endif
+@@ -1667,7 +1663,8 @@
+ 
+ 	if (fgCoAnt) {
+ 		if (gCoAntVFE28En == FALSE) {
+-			KERNEL_pmic_ldo_vfe28_lp(8, 0, 1, 0);
++			if (pissarro_coant_vote(true))
++				return;
+ 
+ 			DBGLOG(INIT, INFO, "CoAntVFE28 PMIC Enable\n");
+ 			gCoAntVFE28En = TRUE;
+@@ -1682,7 +1679,8 @@
+ void wlanCoAntVFE28Dis(void)
+ {
+ 	if (gCoAntVFE28En == TRUE) {
+-		KERNEL_pmic_ldo_vfe28_lp(8, 0, 0, 0);
++		if (pissarro_coant_vote(false))
++			return;
+ 
+ 		DBGLOG(INIT, INFO, "CoAntVFE28 PMIC Disable\n");
+ 		gCoAntVFE28En = FALSE;
+@@ -1691,59 +1689,6 @@
+ 	}
+ }
+ 
+-#if (CFG_SUPPORT_CONNINFRA == 1)
+-int wlanConnacPccifon(void)
+-{
+-	int ret = 0;
+-
+-	/*reset WiFi power on status to MD*/
+-	wf_ioremap_write(0x10003220, 0x00);
+-       /*
+-	*Ccif4 (ccif_md2conn_wf):
+-	*write cg gate 0x1000_10C0[28] & [29] (write 1 set)
+-	*write cg gate 0x1000_10C4[28] & [29] (write 1 clear)
+-	*Connsys/AP is used bit 28,md is used bit 29
+-	*default value is 0,clk enable
+-	*Set cg must set both bit[28] [29], and clk turn off
+-	*Clr cg set either bit[28][29], and clk turn on
+-
+-       *Enable PCCIF4 clock
+-       *HW auto control, so no need to turn on or turn off
+-	*wf_ioremap_read(0x100010c4, &reg);
+-	*reg |= BIT(28);
+-	*ret = wf_ioremap_write(0x100010c4,reg);
+-	*/
+-	return ret;
+-}
+-
+-int wlanConnacPccifoff(void)
+-{
+-	int ret = 0;
+-
+-	/*reset WiFi power on status to MD*/
+-	ret = wf_ioremap_write(0x10003220, 0x00);
+-	/*reset WiFi power on status to MD*/
+-	ret = wf_ioremap_write(0x1024c014, 0x0ff);
+-
+-	/*
+-	*Ccif4 (ccif_md2conn_wf):
+-	*write cg gate 0x1000_10C0[28] & [29] (write 1 set)
+-	*write cg gate 0x1000_10C4[28] & [29] (write 1 clear)
+-	*Connsys/AP is used bit 28, md is used bit 29
+-	*default value is 0, clk enable
+-	*Set cg must set both bit[28] [29], and clk turn off
+-	*Clr cg set either bit[28][29], and clk turn on
+-
+-       *Disable PCCIF4 clock
+-	*HW auto control, so no need to turn on or turn off
+-	*wf_ioremap_read(0x100010c0, &reg);
+-	*reg |= BIT(28);
+-	*ret = wf_ioremap_write(0x100010c0,reg);
+-	*/
+-	return ret;
+-}
+-#endif
+-
+ #if (CFG_POWER_ON_DOWNLOAD_EMI_ROM_PATCH == 1)
+ void *
+ soc5_0_kalFirmwareImageMapping(
+@@ -1918,6 +1863,8 @@
+ 	 * divided firmware download or not
+ 	 */
+ 	if (eDlIdx == IMG_DL_IDX_PATCH) {
++		if (!pvFwImageMapFile || u4FwImageFileLength < sizeof(*prPatchHeader))
++			return WLAN_STATUS_FAILURE;
+ 		prPatchHeader = pvFwImageMapFile;
+ 		if (prPatchHeader->u4PatchVersion == PATCH_VERSION_MAGIC_NUM) {
+ 			wlanImageSectionGetPatchInfoV2(prAdapter,
+@@ -1963,21 +1910,19 @@
+ /* For dynamic memory map::End */
+ #if (CFG_SUPPORT_CONNINFRA == 1)
+ 		/* Set datecode to EMI */
+-		wlanDownloadEMISection(prAdapter,
++		if (u4Status != WLAN_STATUS_SUCCESS)
++			return u4Status;
++		u4Status = wlanDownloadEMISection(prAdapter,
+ 			WMMCU_ROM_PATCH_DATE_ADDR,
+ 			DATE_CODE_SIZE, prPatchHeader->aucBuildDate);
+ #endif
+ 
+ 	} else if ((eDlIdx == IMG_DL_IDX_MCU_ROM_EMI) ||
+ 				(eDlIdx == IMG_DL_IDX_WIFI_ROM_EMI)) {
++		if (!pvFwImageMapFile || u4FwImageFileLength <= sizeof(*prRomEmiHeader))
++			return WLAN_STATUS_FAILURE;
+ 		prRomEmiHeader = (struct ROM_EMI_HEADER *)pvFwImageMapFile;
+ 
+-		DBGLOG(INIT, INFO,
+-			"DL %s ROM EMI %s\n",
+-			(eDlIdx == IMG_DL_IDX_MCU_ROM_EMI) ?
+-				"MCU":"WiFi",
+-			(char *)prRomEmiHeader->ucDateTime);
+-
+ 		u4Addr = prRomEmiHeader->u4PatchAddr;
+ 
+ 		u4Len = u4FwImageFileLength - sizeof(struct ROM_EMI_HEADER);
+@@ -1989,14 +1934,11 @@
+ 					pvFwImageMapFile + u4Offset);
+ #if (CFG_SUPPORT_CONNINFRA == 1)
+ 		/* Set datecode to EMI */
+-		if (eDlIdx == IMG_DL_IDX_MCU_ROM_EMI)
+-			wlanDownloadEMISection(prAdapter,
+-				WMMCU_MCU_ROM_EMI_DATE_ADDR,
+-				DATE_CODE_SIZE, prRomEmiHeader->ucDateTime);
+-		else
+-			wlanDownloadEMISection(prAdapter,
+-				WMMCU_WIFI_ROM_EMI_DATE_ADDR,
+-				DATE_CODE_SIZE, prRomEmiHeader->ucDateTime);
++		if (u4Status != WLAN_STATUS_SUCCESS)
++			return u4Status;
++		u4Status = wlanDownloadEMISection(prAdapter,
++			eDlIdx == IMG_DL_IDX_MCU_ROM_EMI ? WMMCU_MCU_ROM_EMI_DATE_ADDR :
++			WMMCU_WIFI_ROM_EMI_DATE_ADDR, DATE_CODE_SIZE, prRomEmiHeader->ucDateTime);
+ #endif
+ 	} else {
+ 		for (u4SecIdx = 0; u4SecIdx < ucSectionNumber;
+@@ -2005,6 +1947,8 @@
+ 				eDlIdx, &u4Addr,
+ 				&u4Len, &u4DataMode, &fgIsEMIDownload,
+ 				&fgIsNotDownload);
++			if (u4Offset > u4FwImageFileLength || u4Len > u4FwImageFileLength - u4Offset)
++				return WLAN_STATUS_FAILURE;
+ 
+ 			DBGLOG(INIT, INFO,
+ 			       "DL Offset[%u] addr[0x%08x] len[%u] datamode[0x%08x]\n",
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/chips/soc5_0.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/chips/soc5_0.h
+@@ -270,8 +270,6 @@
+ void wlanCoAntVFE28Dis(void);
+ 
+ #if (CFG_SUPPORT_CONNINFRA == 1)
+-int wlanConnacPccifon(void);
+-int wlanConnacPccifoff(void);
+ extern void update_driver_reset_status(uint8_t fgIsResetting);
+ extern int32_t get_wifi_process_status(void);
+ extern int32_t get_wifi_powered_status(void);
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/common/cmm_asic_connac2x.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/chips/common/cmm_asic_connac2x.c
+@@ -2040,9 +2040,6 @@
+ 			u4ChangedValue);
+ #endif
+ 
+-	HAL_MCR_WR(prAdapter, prBusInfo->ap2wf_remap_1,
+-			u4Addr);
+-
+ 	if (!halChipToStaticMapBusAddr(prAdapter->chip_info,
+ 			CONN_INFRA_CFG_AP2WF_BUS_ADDR,
+ 			&u4ReMapReg)) {
+@@ -2050,6 +2047,10 @@
+ 		return WLAN_STATUS_FAILURE;
+ 	}
+ 
++	if (!pucStartPtr || !u4Len || u4ReMapReg >= SOC5_AXI_CSR_SIZE ||
++	    u4Len > SOC5_AXI_CSR_SIZE - u4ReMapReg)
++		return WLAN_STATUS_FAILURE;
++	HAL_MCR_WR(prAdapter, prBusInfo->ap2wf_remap_1, u4Addr);
+ 	RTMP_IO_MEM_COPY(&prAdapter->prGlueInfo->rHifInfo, u4ReMapReg,
+ 				pucStartPtr, u4Len);
+ 
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic/hal.h
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/include/nic/hal.h
+@@ -348,6 +348,8 @@
+ 		ASSERT(0); \
+ 	} \
+ 	ret = kalDevWriteCmd(_prAdapter->prGlueInfo, _prCmdInfo, _ucTC); \
++	if (ret == CMD_TX_RESULT_FAILED) \
++		return WLAN_STATUS_FAILURE; \
+ 	if (ret == CMD_TX_RESULT_SUCCESS) { \
+ 		if (_prCmdInfo && _prCmdInfo->pfHifTxCmdDoneCb) \
+ 			_prCmdInfo->pfHifTxCmdDoneCb(_prAdapter, _prCmdInfo); \
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic.c
+@@ -2096,10 +2096,6 @@
+ 		rCmdSetBssInfo.ucBssColorInfo = prBssInfo->ucBssColorInfo;
+ 		rCmdSetBssInfo.u2HeBasicMcsSet =
+ 			prBssInfo->u2HeBasicMcsSet;
+-		if (IS_BSS_AIS(prBssInfo) &&
+-		    IS_FEATURE_ENABLED(prAdapter->rWifiVar.ucVcoreBoostEnable))
+-			DBGLOG(BSS, INFO, "VcoreBoost[%d]\n",
+-				kalCheckVcoreBoost(prAdapter, ucBssIndex));
+ 	}
+ #endif
+ 
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/assoc.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/assoc.c
+@@ -757,23 +757,6 @@
+ 						 u2CapInfo), fgIsReAssoc,
+ 					prStaRec->ucBssIndex);
+ 	}
+-#if CFG_ENABLE_WIFI_DIRECT
+-	if ((prAdapter->fgIsP2PRegistered) && (IS_STA_IN_P2P(prStaRec))) {
+-		struct WLAN_ASSOC_REQ_FRAME *prAssocFrame;
+-
+-		prAssocFrame =
+-		    (struct WLAN_ASSOC_REQ_FRAME
+-		     *)((unsigned long)(prMsduInfo->prPacket) +
+-			MAC_TX_RESERVED_FIELD);
+-
+-		kalP2PUpdateAssocInfo(prAdapter->prGlueInfo,
+-				      (uint8_t *) &prAssocFrame->u2CapInfo,
+-				      prMsduInfo->u2FrameLength -
+-				      offsetof(struct WLAN_ASSOC_REQ_FRAME,
+-					       u2CapInfo), fgIsReAssoc,
+-				      prStaRec->ucBssIndex);
+-	}
+-#endif
+ 
+ 	/* TODO(Kevin): Also release the unused tail room of the composed MMPDU
+ 	 */
+@@ -1768,12 +1751,6 @@
+ 			}
+ 		}
+ #endif
+-		kalP2PUpdateAssocInfo(prAdapter->prGlueInfo,
+-				      (uint8_t *) &prAssocReqFrame->u2CapInfo,
+-				      u2IELength +
+-				      (prStaRec->fgIsReAssoc ? 10 : 4),
+-				      prStaRec->fgIsReAssoc,
+-				      prStaRec->ucBssIndex);
+ 	}
+ #endif
+ 
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_tx.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_tx.c
+@@ -5220,7 +5220,7 @@
+ {
+ #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
+ 	struct ADAPTER *prAdapter =
+-		from_timer(prAdapter, timer, rTxDirectSkbTimer);
++		timer_container_of(prAdapter, timer, rTxDirectSkbTimer);
+ 	struct GLUE_INFO *prGlueInfo = prAdapter->prGlueInfo;
+ #else
+ 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
+@@ -5251,7 +5251,7 @@
+ {
+ #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
+ 	struct ADAPTER *prAdapter =
+-		from_timer(prAdapter, timer, rTxDirectHifTimer);
++		timer_container_of(prAdapter, timer, rTxDirectHifTimer);
+ 	struct GLUE_INFO *prGlueInfo = prAdapter->prGlueInfo;
+ #else
+ 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c
+@@ -9265,6 +9265,8 @@
+ 	if (buffer == NULL ||
+ 	    args_size[ED_STRING_SITE] == 0 ||
+ 	    args_size[ED_VALUE_SITE] == 0 ||
++	    args_size[ED_STRING_SITE] > sizeof(cmd_v1.itemString) ||
++	    args_size[ED_VALUE_SITE] > sizeof(cmd_v1.itemValue) ||
+ 	    (cmd_v1.itemType < ITEM_TYPE_DEC
+ 	     || cmd_v1.itemType > ITEM_TYPE_STR)) {
+ 		DBGLOG(INIT, ERROR, "cfg args wrong\n");
+@@ -9272,7 +9274,7 @@
+ 	}
+ 
+ 	cmd_v1.itemStringLength = args_size[ED_STRING_SITE];
+-	strncpy(cmd_v1.itemString, args[ED_STRING_SITE],
++	kalMemCopy(cmd_v1.itemString, args[ED_STRING_SITE],
+ 		cmd_v1.itemStringLength);
+ 	DBGLOG(INIT, INFO, "itemString:");
+ 	for (i = 0; i <  cmd_v1.itemStringLength; i++)
+@@ -9329,7 +9331,7 @@
+ 		cmd_v1.itemValueLength = bufferindex;
+ 	} else if (cmd_v1.itemType == ITEM_TYPE_STR) {
+ 		cmd_v1.itemValueLength = args_size[ED_VALUE_SITE];
+-		strncpy(cmd_v1.itemValue, args[ED_VALUE_SITE],
++		kalMemCopy(cmd_v1.itemValue, args[ED_VALUE_SITE],
+ 			cmd_v1.itemValueLength);
+ 	}
+ 
+@@ -13551,7 +13553,7 @@
+ #endif
+ {
+ #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
+-	struct GLUE_INFO *prGlueInfo = from_timer(prGlueInfo, timer, rTpeTimer);
++	struct GLUE_INFO *prGlueInfo = timer_container_of(prGlueInfo, timer, rTpeTimer);
+ #else
+ 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)ulData;
+ #endif
+@@ -13617,7 +13619,7 @@
+ 	if (!prAdapter->rWifiVar.ucTpEnhanceEnable)
+ 		return;
+ 
+-	del_timer_sync(&(prGlueInfo->rTpeTimer));
++	timer_delete_sync(&(prGlueInfo->rTpeTimer));
+ }
+ 
+ int wlanTpeProcess(struct GLUE_INFO *prGlueInfo,
+@@ -13702,7 +13704,7 @@
+ 			prGlueInfo->u4TpeTimeout) {
+ 			/* Timeout already, flush out directly. */
+ 			if (timer_pending(&prGlueInfo->rTpeTimer))
+-				del_timer(&prGlueInfo->rTpeTimer);
++				timer_delete(&prGlueInfo->rTpeTimer);
+ 			wlanTpeFlush(prGlueInfo);
+ 			kalSetEvent(prGlueInfo);
+ 		} else {
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_cmd_event.c
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_cmd_event.c
+@@ -71,7 +71,8 @@
+  *                    E X T E R N A L   R E F E R E N C E S
+  *******************************************************************************
+  */
+-#include "precomp.h"
++#include "precomp.h"
++#include "pissarro_radio_memory.h"
+ #include "gl_ate_agent.h"
+ 
+ /*******************************************************************************
+@@ -2852,7 +2853,8 @@
+ 	uint32_t u4HostOffsetRxTime =
+ 		OFFSET_OF(struct STATS_LLS_WIFI_RADIO_STAT, rx_time);
+ 
+-	if (!gConEmiPhyBaseFinal) {
++	if (!radio_window_valid(RADIO_CONN, gConEmiPhyBaseFinal, gConEmiSizeFinal) ||
++	    !radio_conn_range(offset, size)) {
+ 		DBGLOG(INIT, ERROR,
+ 		       "Invalid Consys EMI memory address gConEmiPhyBaseFinal");
+ 		return WLAN_STATUS_FAILURE;
+@@ -2888,13 +2890,11 @@
+ 		prAdapter->pucLinkStatsSrcBufferAddr = NULL;
+ 	}
+ 
+-	request_mem_region(gConEmiPhyBaseFinal + offset, size, "WIFI-LLS");
+-
+ 	prAdapter->pucLinkStatsSrcBufferAddr =
+ 				ioremap(gConEmiPhyBaseFinal + offset, size);
+ 
+-	DBGLOG(INIT, INFO, "EMI Base=0x%llx, offset= %x, size=%zu",
+-			gConEmiPhyBase, prOffset->u4DataEmiOffset, size);
++	if (!prAdapter->pucLinkStatsSrcBufferAddr)
++		return WLAN_STATUS_RESOURCES;
+ 
+ 	return WLAN_STATUS_SUCCESS;
+ }
+@@ -4688,15 +4688,15 @@
+ void nicEventReportUEvent(IN struct ADAPTER *prAdapter,
+ 		     IN struct WIFI_EVENT *prEvent)
+ {
+-	struct EVENT_REPORT_U_EVENT *prEventData;
+-
+-	prEventData = (struct EVENT_REPORT_U_EVENT *) (prEvent->aucBuffer);
+-
+-	if (prEventData != NULL) {
+-		DBGLOG(NIC, TRACE, "UEvent: %s\n",
+-		prEventData->aucData);
+-		kalSendUevent(prEventData->aucData);
+-	}
++	const size_t header = offsetof(struct WIFI_EVENT, aucBuffer);
++	const char *msg = (const char *)prEvent->aucBuffer;
++	size_t length;
++
++	if (prEvent->u2PacketLength <= header)
++		return;
++	length = min_t(size_t, prEvent->u2PacketLength - header, MAX_UEVENT_LEN);
++	if (memchr(msg, '\0', length))
++		kalSendUevent(msg);
+ }
+ 
+ 

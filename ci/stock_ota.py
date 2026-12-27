@@ -118,6 +118,20 @@ def blank_ext4(root, disk, name, size):
     image.unlink()
 
 
+def check_radio(disk, vendor):
+    # Physical blocks from the pinned vendor ext4 inodes 2577 and 2576.
+    # Reconstruct the 19-block hole in the MCU exactly as request_firmware does.
+    def read(block, size):
+        disk.seek(vendor + block * 4096)
+        return disk.read(size)
+
+    mcu = read(180192, 13 * 4096) + bytes(19 * 4096) + read(180205, 141622 - 32 * 4096)
+    bluetooth = read(179481, 2912076)
+    subprocess.run(["work/radio"], input=mcu + bluetooth, check=True)
+    if read(178223, 17) != b"co_clock_flag=1\n\n" or read(180207, 28)[24:] != pack("<I", 0xf0380000):
+        raise ValueError("unexpected Xiaomi oscillator config or Wi-Fi firmware boundary")
+
+
 def prepare(root):
     parts = partitions()
     sizes = {p: parts[p].new_partition_info.size for p in LOGICAL + PHYSICAL}
@@ -164,7 +178,9 @@ def prepare(root):
                     raise ValueError(f"non-contiguous replacement in {name}")
                 spec = (PAYLOAD + MANIFEST_SIZE + op.data_offset, op.data_length,
                         op.data_sha256_hash.hex(), op.type, extent.num_blocks * 4096)
-                if name in PHYSICAL:
+                # Materialize radio images only in the temporary authenticated disk.
+                # Leave these chunks out of deferred.json so NBD never fetches them twice.
+                if name in PHYSICAL or (name == "vendor" and extent.start_block // 512 in (348, 350, 351)):
                     # The boot partition contains many identical compressed padding blocks.
                     if previous != spec[1:]:
                         data = chunk(*spec)
@@ -177,6 +193,7 @@ def prepare(root):
             if position != sizes[name]:
                 raise ValueError(f"incomplete OTA partition {name}")
         (root / "deferred.json").write_text(json.dumps(deferred))
+        check_radio(disk, gpt["super"] + relative["vendor"])
         check_boot_images(root, disk, gpt["boot_a"], parts["boot"])
 
         # Preserve the OEM chain order in the parent descriptor, including

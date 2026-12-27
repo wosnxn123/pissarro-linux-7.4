@@ -81,7 +81,7 @@ jobs:
         run: bash ci/kernel.sh
       - name: Test CMA, reset, LK layouts, M4U, Android, 32/64-bit HWC flips and ALSA PCM loopback
         run: bash ci/boot.sh
-      - name: Check Xiaomi boot v2, Android 13 AVB, mounts, SELinux, ueventd, Binder and ZRAM
+      - name: Check Xiaomi radio firmware, boot v2, AVB, mounts, SELinux, ueventd, Binder and ZRAM
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
         timeout-minutes: 17
         run: |
@@ -98,6 +98,7 @@ jobs:
           aosp tools/mkbootimg gki/generate_gki_certificate.py 6ee0b2e3c3323ae8fccf326bf9a526451eac977005efabf7d129b3063bcfb945
           aosp update_engine update_metadata.proto 91a8bf7bc0001c1efa23d31b32e70ecbec10bd01d6fe70dcf258d575e881d16f
           protoc -I work --python_out=work work/update_metadata.proto
+          cc -Wall -Wextra -Werror -O2 ci/radio.c -o work/radio
           PYTHONPATH="$PWD/ci:$PWD/work" /usr/bin/python3 -u ci/stock_init.py
       - name: Save incremental compiler cache
         if: ${{ !cancelled() && steps.kernel.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}

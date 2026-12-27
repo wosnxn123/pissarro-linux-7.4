@@ -18,6 +18,7 @@
 #include <linux/of_graph.h>
 #include <linux/regulator/consumer.h>
 #include <linux/soc/mediatek/mt6877-k16.h>
+#include <linux/soc/mediatek/mt6877-display.h>
 #include <linux/string.h>
 
 #include <drm/display/drm_dsc.h>
@@ -381,6 +382,8 @@ static void k16_enable(struct drm_bridge *bridge, struct drm_atomic_commit *stat
 	ret = backlight_update_status(ctx->backlight);
 	if (ret)
 		dev_err(&ctx->dsi->dev, "brightness update failed: %d\n", ret);
+	if (ctx->enabled && IS_ENABLED(CONFIG_MT6877_CONNECTIVITY))
+		mt6877_display_blank(false);
 }
 
 static void k16_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
@@ -388,6 +391,8 @@ static void k16_disable(struct drm_bridge *bridge, struct drm_atomic_commit *sta
 	struct k16_panel *ctx = to_k16(bridge);
 	int ret;
 
+	if (ctx->enabled && IS_ENABLED(CONFIG_MT6877_CONNECTIVITY))
+		mt6877_display_blank(true);
 	/* The host still clocks the link here, not in post_disable. */
 	mutex_lock(&ctx->lock);
 	ctx->enabled = false;

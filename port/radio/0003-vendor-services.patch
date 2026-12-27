@@ -1,0 +1,384 @@
+From: Pissarro Linux port
+Subject: [PATCH] conninfra: use the 7.4 scheduler, timers and device class API
+
+--- a/drivers/misc/mediatek/connectivity/conninfra/base/include/osal.h
++++ b/drivers/misc/mediatek/connectivity/conninfra/base/include/osal.h
+@@ -132,7 +132,7 @@
+ typedef struct timer_list *timer_handler_arg;
+ #define GET_HANDLER_DATA(arg, data) \
+ do { \
+-	P_OSAL_TIMER osal_timer = from_timer(osal_timer, arg, timer); \
++	P_OSAL_TIMER osal_timer = timer_container_of(osal_timer, arg, timer); \
+ 	data = osal_timer->timeroutHandlerData; \
+ } while (0)
+ #else
+@@ -420,7 +420,6 @@
+ int osal_ftrace_print(const char *str, ...);
+ int osal_ftrace_print_ctrl(int flag);
+ 
+-void osal_dump_thread_state(const unsigned char *name);
+ void osal_op_history_init(struct osal_op_history *log_history, int queue_size);
+ void osal_op_history_save(struct osal_op_history *log_history, P_OSAL_OP pOp);
+ void osal_op_history_print(struct osal_op_history *log_history, char *name);
+--- a/drivers/misc/mediatek/connectivity/conninfra/base/osal.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/base/osal.c
+@@ -40,7 +40,10 @@
+ #include <linux/vmalloc.h>
+ #include <asm/current.h>
+ #include <linux/kfifo.h>
+-#include "connectivity_build_in_adapter.h"
++#include <linux/sched/debug.h>
++#include <linux/sched/clock.h>
++#include <linux/device.h>
++#include <linux/io.h>
+ #include "osal.h"
+ 
+ /*******************************************************************************
+@@ -132,12 +135,13 @@
+ 
+ char *osal_strcpy(char *dst, const char *src)
+ {
+-	return strncpy(dst, src, strlen(src)+1);
++	return strcpy(dst, src);
+ }
+ 
+ char *osal_strncpy(char *dst, const char *src, unsigned int len)
+ {
+-	return strncpy(dst, src, len);
++	strscpy_pad(dst, src, len);
++	return dst;
+ }
+ 
+ char *osal_strcat(char *dst, const char *src)
+@@ -258,11 +262,6 @@
+ 	return crc;
+ }
+ 
+-void osal_dump_thread_state(const unsigned char *name)
+-{
+-	//return connectivity_export_dump_thread_state(name);
+-}
+-
+ static inline bool __osal_is_valid_thread(P_OSAL_THREAD pThread)
+ {
+ 	if ((pThread) && !IS_ERR_OR_NULL(pThread->pThread))
+@@ -274,7 +273,7 @@
+ void osal_thread_show_stack(P_OSAL_THREAD pThread)
+ {
+ 	if (__osal_is_valid_thread(pThread))
+-		KERNEL_show_stack(pThread->pThread, NULL);
++		show_stack(pThread->pThread, NULL, KERN_INFO);
+ }
+ 
+ /*
+@@ -364,7 +363,6 @@
+ 				P_OSAL_THREAD_SCHEDSTATS sched)
+ {
+ #ifdef CONFIG_SCHEDSTATS
+-	struct sched_entity se;
+ 	unsigned long long sec;
+ 	unsigned long usec;
+ 
+@@ -377,13 +375,12 @@
+ 	if (!__osal_is_valid_thread(pThread))
+ 		return -2;
+ 
+-	memcpy(&se, &pThread->pThread->se, sizeof(struct sched_entity));
+ 	osal_get_local_time(&sec, &usec);
+ 
+ 	sched->time = sec*1000 + usec/1000;
+-	sched->exec = se.sum_exec_runtime;
+-	sched->runnable = se.statistics.wait_sum;
+-	sched->iowait = se.statistics.iowait_sum;
++	sched->exec = READ_ONCE(pThread->pThread->se.sum_exec_runtime);
++	sched->runnable = READ_ONCE(pThread->pThread->stats.wait_sum);
++	sched->iowait = READ_ONCE(pThread->pThread->stats.iowait_sum);
+ 
+ 	return 0;
+ #else
+@@ -527,17 +524,6 @@
+ 			schedstats.exec,
+ 			schedstats.runnable,
+ 			schedstats.iowait);
+-		/*
+-		 * no need to disginguish combo or A/D die projects
+-		 * osal_dump_thread_state will just return if target
+-		 * thread does not exist
+-		 */
+-		osal_dump_thread_state("mtk_wmtd");
+-		osal_dump_thread_state("mtk_wmtd_worker");
+-		osal_dump_thread_state("btif_rxd");
+-		osal_dump_thread_state("mtk_stp_psm");
+-		osal_dump_thread_state("mtk_stp_btm");
+-		osal_dump_thread_state("stp_sdio_tx_rx");
+ 	} while (pSignal->timeoutExtension--);
+ 	return waitRet;
+ }
+@@ -768,7 +754,7 @@
+ {
+ 	struct timer_list *timer = &pTimer->timer;
+ 
+-	del_timer(timer);
++	timer_delete(timer);
+ 	return 0;
+ }
+ 
+@@ -776,7 +762,7 @@
+ {
+ 	struct timer_list *timer = &pTimer->timer;
+ 
+-	del_timer_sync(timer);
++	timer_delete_sync(timer);
+ 	return 0;
+ }
+ 
+--- a/drivers/misc/mediatek/connectivity/conninfra/debug_utility/connsyslog/connsyslog.c
++++ b/drivers/misc/mediatek/connectivity/conninfra/debug_utility/connsyslog/connsyslog.c
+@@ -52,7 +52,6 @@
+ 	unsigned int blank_state;
+ 	unsigned int alarm_sec;
+ 	spinlock_t alarm_lock;
+-	unsigned long flags;
+ };
+ 
+ struct connlog_offset {
+@@ -1258,11 +1257,6 @@
+ 
+ 		gLogDev[conn_type_mcu] = mcu_handler;
+ 
+-		if (conn_type == CONN_DEBUG_TYPE_WIFI) {
+-			fw_log_wifi_mcu_register_event_cb();
+-		} else if (conn_type == CONN_DEBUG_TYPE_BT) {
+-			fw_log_bt_mcu_register_event_cb();
+-		}
+ 	}
+ 
+ 	return 0;
+@@ -1351,7 +1345,7 @@
+ 	ktime_t kt;
+ 
+ 	kt = ktime_set(gLogAlarm.alarm_sec, 0);
+-	alarm_start_relative(&gLogAlarm.alarm_timer, kt);
++	alarm_start_timer(&gLogAlarm.alarm_timer, kt, true);
+ 
+ 	pr_info("[connsys_log_alarm] alarm timer enabled timeout=[%d]", gLogAlarm.alarm_sec);
+ 	return 0;
+@@ -1364,10 +1358,10 @@
+ }
+ 
+ 
+-static enum alarmtimer_restart connlog_alarm_timer_handler(struct alarm *alarm,
++static void connlog_alarm_timer_handler(struct alarm *alarm,
+ 	ktime_t now)
+ {
+-	ktime_t kt;
++	unsigned long flags;
+ 	struct rtc_time tm;
+ 	unsigned int tsec, tusec;
+ 	int i;
+@@ -1384,12 +1378,10 @@
+ 		}
+ 	}
+ 
+-	spin_lock_irqsave(&gLogAlarm.alarm_lock, gLogAlarm.flags);
+-	kt = ktime_set(gLogAlarm.alarm_sec, 0);
+-	alarm_start_relative(&gLogAlarm.alarm_timer, kt);
+-	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, gLogAlarm.flags);
+-
+-	return ALARMTIMER_NORESTART;
++	spin_lock_irqsave(&gLogAlarm.alarm_lock, flags);
++	if (connlog_is_alarm_enable() && !gLogAlarm.blank_state)
++		connlog_set_alarm_timer();
++	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, flags);
+ }
+ 
+ static int connlog_alarm_init(void)
+@@ -1416,10 +1408,12 @@
+ *****************************************************************************/
+ int connsys_dedicated_log_path_alarm_enable(unsigned int sec)
+ {
+-	if (!gPhyEmiBase)
++	unsigned long flags;
++
++	if (!gPhyEmiBase || !sec)
+ 		return -1;
+ 
+-	spin_lock_irqsave(&gLogAlarm.alarm_lock, gLogAlarm.flags);
++	spin_lock_irqsave(&gLogAlarm.alarm_lock, flags);
+ 
+ 	gLogAlarm.alarm_sec = sec;
+ 	if (!connlog_is_alarm_enable()) {
+@@ -1429,7 +1423,7 @@
+ 	if (gLogAlarm.blank_state == 0)
+ 		connlog_set_alarm_timer();
+ 
+-	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, gLogAlarm.flags);
++	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, flags);
+ 	return 0;
+ }
+ EXPORT_SYMBOL(connsys_dedicated_log_path_alarm_enable);
+@@ -1446,19 +1440,15 @@
+ *****************************************************************************/
+ int connsys_dedicated_log_path_alarm_disable(void)
+ {
+-	int ret;
++	unsigned long flags;
+ 
+ 	if (!gPhyEmiBase)
+ 		return -1;
+ 
+-	spin_lock_irqsave(&gLogAlarm.alarm_lock, gLogAlarm.flags);
+-
+-	if (connlog_is_alarm_enable()) {
+-		ret = connlog_cancel_alarm_timer();
+-		gLogAlarm.alarm_state = CONNLOG_ALARM_STATE_ENABLE;
+-		pr_info("[connsys_log_alarm] alarm timer disable ret=%d", ret);
+-	}
+-	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, gLogAlarm.flags);
++	spin_lock_irqsave(&gLogAlarm.alarm_lock, flags);
++	gLogAlarm.alarm_state = CONNLOG_ALARM_STATE_DISABLE;
++	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, flags);
++	connlog_cancel_alarm_timer();
+ 	return 0;
+ }
+ EXPORT_SYMBOL(connsys_dedicated_log_path_alarm_disable);
+@@ -1475,22 +1465,24 @@
+ *****************************************************************************/
+ int connsys_dedicated_log_path_blank_state_changed(int blank_state)
+ {
+-	int ret = 0;
++	unsigned long flags;
++	bool cancel = false;
+ 
+ 	if (!gPhyEmiBase)
+ 		return -1;
+-	spin_lock_irqsave(&gLogAlarm.alarm_lock, gLogAlarm.flags);
++	spin_lock_irqsave(&gLogAlarm.alarm_lock, flags);
+ 	gLogAlarm.blank_state = blank_state;
+ 	if (connlog_is_alarm_enable()) {
+ 		if (blank_state == 0)
+ 			ret = connlog_set_alarm_timer();
+ 		else
+-			ret = connlog_cancel_alarm_timer();
++			cancel = true;
+ 	}
+ 
+-	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, gLogAlarm.flags);
+-
+-	return ret;
++	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, flags);
++	if (cancel)
++		connlog_cancel_alarm_timer();
++	return 0;
+ }
+ EXPORT_SYMBOL(connsys_dedicated_log_path_blank_state_changed);
+ 
+--- a/drivers/misc/mediatek/connectivity/connfem/connfem_module.c
++++ b/drivers/misc/mediatek/connectivity/connfem/connfem_module.c
+@@ -38,7 +38,7 @@
+  *		    F U N C T I O N   D E C L A R A T I O N S
+  ******************************************************************************/
+ static int connfem_plat_probe(struct platform_device *pdev);
+-static int connfem_plat_remove(struct platform_device *pdev);
++static void connfem_plat_remove(struct platform_device *pdev);
+ 
+ static long connfem_dev_unlocked_ioctl(struct file *filp, unsigned int cmd,
+ 				       unsigned long arg);
+@@ -455,7 +455,7 @@
+ 	return err;
+ }
+ 
+-static int connfem_plat_remove(struct platform_device *pdev)
++static void connfem_plat_remove(struct platform_device *pdev)
+ {
+ 	struct connfem_context *cfm = NULL;
+ 
+@@ -463,21 +463,21 @@
+ 	if (!cfm) {
+ 		pr_info("Remove, missing platform device data for '%s'",
+ 			pdev->name);
+-		return -EOPNOTSUPP;
++		return;
+ 	}
+ 
+ 	if (connfem_ctx == cfm)
+ 		connfem_ctx = NULL;
+ 
+ 	cfm_context_free(cfm);
+-
+-	return 0;
+ }
+ 
+ static int __init connfem_mod_init(void)
+ {
+ 	int ret = 0;
+ 
++	if (!of_machine_is_compatible("xiaomi,pissarro"))
++		return 0;
+ 	pr_info("Internal load: %d", connfem_is_internal());
+ 
+ 	/* Init global context */
+@@ -504,7 +504,7 @@
+ 	pr_info("ConnFem DevID major %d", connfem_major);
+ 
+ 	/* Char Device: Create class */
+-	connfem_cdev_ctx.class = class_create(THIS_MODULE, CONNFEM_DRIVER_NAME);
++	connfem_cdev_ctx.class = class_create(CONNFEM_DRIVER_NAME);
+ 	if (IS_ERR(connfem_cdev_ctx.class)) {
+ 		pr_info("[WARN] ConnFem create class failed");
+ 		ret = -30;
+--- a/drivers/misc/mediatek/connectivity/power_throttling/adapter.c
++++ b/drivers/misc/mediatek/connectivity/power_throttling/adapter.c
+@@ -478,7 +478,7 @@
+ 		goto err1;
+ 	}
+ 
+-	pConnPwrClass = class_create(THIS_MODULE, CONN_PWR_DEVICE_NAME);
++	pConnPwrClass = class_create(CONN_PWR_DEVICE_NAME);
+ 	if (IS_ERR(pConnPwrClass)) {
+ 		pr_info("class create fail, error code(%ld)\n",
+ 						PTR_ERR(pConnPwrClass));
+@@ -555,9 +555,7 @@
+ #ifdef CONN_PWR_LOW_BATTERY_ENABLE
+ 	register_low_battery_notify(&conn_pwr_low_battery_cb, LOW_BATTERY_PRIO_WIFI);
+ #endif
+-	conn_pwr_dev_init();
+-
+-	return 0;
++	return conn_pwr_dev_init();
+ }
+ EXPORT_SYMBOL(conn_pwr_init);
+ 
+--- a/drivers/misc/mediatek/connectivity/wlan/adaptor/wmt_cdev_wifi.c
++++ b/drivers/misc/mediatek/connectivity/wlan/adaptor/wmt_cdev_wifi.c
+@@ -800,7 +800,9 @@
+ 	sema_init(&wr_mtx, 1);
+ 
+ #if (CFG_ANDORID_CONNINFRA_SUPPORT == 1)
+-	wifi_pwr_on_init();
++	alloc_ret = wifi_pwr_on_init();
++	if (alloc_ret)
++		return alloc_ret;
+ #endif
+ 
+ 	/* Allocate char device */
+@@ -825,7 +827,7 @@
+ 		goto error;
+ 
+ #if CREATE_NODE_DYNAMIC	/* mknod replace */
+-	wmtwifi_class = class_create(THIS_MODULE, "wmtWifi");
++	wmtwifi_class = class_create("wmtWifi");
+ 	if (IS_ERR(wmtwifi_class))
+ 		goto error;
+ 	wmtwifi_dev = device_create(wmtwifi_class, NULL, wifi_devno, NULL,
+--- a/drivers/misc/mediatek/connectivity/wlan/adaptor/wifi_pwr_on.c
++++ b/drivers/misc/mediatek/connectivity/wlan/adaptor/wifi_pwr_on.c
+@@ -86,6 +86,8 @@
+ 
+ 	wland_thread = kthread_run(mtk_wland_thread_main,
+ 				NULL, "mtk_wland_thread");
++	if (IS_ERR(wland_thread))
++		return PTR_ERR(wland_thread);
+ 	WIFI_INFO_FUNC("Do wifi_pwr_on_init.\n");
+ 	return result;
+ }

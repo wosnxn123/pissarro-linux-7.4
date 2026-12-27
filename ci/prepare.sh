@@ -29,6 +29,18 @@ utos=drivers/misc/mediatek/teei/400
 mkdir -p "work/linux/$utos"
 cp -a "work/sources/rely/$utos/." "work/linux/$utos/"
 
+# Only kernel sources go into the radio subtree. The firmware and factory
+# settings stay on the device's verified vendor partition.
+mtk=drivers/misc/mediatek
+for component in btif connectivity; do
+    radio="$mtk/$component"
+    mkdir -p "work/linux/$radio"
+    (cd "work/sources/rely/$radio" && find . -type f \
+        \( -name '*.c' -o -name '*.h' -o -name Makefile -o -name Kbuild \) -print0 | tar -cf - --null -T -) |
+        tar -xf - -C "work/linux/$radio"
+    find "work/linux/$radio" -type f -exec sed -i 's/\r$//' {} +
+done
+
 # Keep the chip-specific ADDA register sequences and interconnect definitions,
 # not the 4.14 platform driver, private ALSA headers or ADSP transport.
 audio=sound/soc/mediatek/mt6877
@@ -42,7 +54,7 @@ apply_patch "$PWD/ci/vkms-hwc.patch"
 
 # Never use a board DTS or the complete series from another handset.
 shopt -s nullglob
-for component in mt6877 android touch display gpu usb nfc haptic tee audio; do
+for component in mt6877 android touch display gpu usb nfc haptic tee audio radio; do
     dir="$PWD/port/$component"
     if [[ -e $dir/series ]]; then
         while read -r source number filter; do

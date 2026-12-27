@@ -31,6 +31,8 @@ fetch Rely-xcy/android_kernel_xiaomi_pissarro_rely "$rely" rely --wildcards \
     "android_kernel_xiaomi_pissarro_rely-$rely/include/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/sound/soc/mediatek/mt6877/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/teei/400/*" \
+    "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/btif/*" \
+    "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/connectivity/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-r32p1/drivers/gpu/arm/midgard/include/uapi/gpu/arm/midgard/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/arch/arm64/configs/pissarro_defconfig"
 wait "$linux_pid"
