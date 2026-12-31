@@ -215,6 +215,30 @@ THERMISTORS
     expect i "$wrap/mt6359-pmic" interrupt-parent "$pio"
     expect i "$wrap/mt6359-pmic" interrupts '122 4'
     local pmic="$wrap/mt6359-pmic" keypad
+    local pack=/i2c9@11d03000/i2c-bus/fuel-gauge@55 pmic_adc therm_id
+    expect i "$pack" '#thermal-sensor-cells' 0
+    expect i /thermal-zones/mtktsbattery thermal-sensors "$(fdtget -t i "$tree" "$pack" phandle)"
+    expect i /thermal-zones/mtktsbattery polling-delay 1000
+    expect i /thermal-zones/mtktsbattery/trips/critical temperature 60000
+    expect s /thermal-zones/mtktsbattery/trips/critical type critical
+    pmic_adc=$(fdtget -t i "$tree" "$pmic/mt635x-auxadc" phandle)
+    expect s "$pmic/mt635x-auxadc" compatible mediatek,mt6359-auxadc
+    expect s /pmic-thermal compatible xiaomi,pissarro-mt6359p-thermal
+    expect i /pmic-thermal mediatek,pmic "$(fdtget -t i "$tree" "$pmic" phandle)"
+    expect i /pmic-thermal '#thermal-sensor-cells' 1
+    expect s /pmic-thermal io-channel-names 'chip vcore vproc vgpu tsx dcxo'
+    expect i /pmic-thermal io-channels "$pmic_adc 2 $pmic_adc 9 $pmic_adc 10 $pmic_adc 11 $pmic_adc 5 $pmic_adc 7"
+    therm_id=$(fdtget -t i "$tree" /pmic-thermal phandle)
+    index=0
+    for zone in mtktspmic mt6359vcore mt6359vproc mt6359vgpu mt6359tsx mt6359dcxo; do
+        expect i "/thermal-zones/$zone" thermal-sensors "$therm_id $index"
+        if ((index < 4)); then
+            expect i "/thermal-zones/$zone" polling-delay 1000
+            expect i "/thermal-zones/$zone/trips/critical" temperature 150000
+            expect s "/thermal-zones/$zone/trips/critical" type critical
+        fi
+        ((++index))
+    done
     source port/tee/check_board.sh
     source port/nfc/check_board.sh
     source port/haptic/check_board.sh

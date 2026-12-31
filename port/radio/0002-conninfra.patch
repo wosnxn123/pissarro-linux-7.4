@@ -3,6 +3,15 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
 
 --- a/drivers/misc/mediatek/connectivity/conninfra/platform/include/consys_hw.h
 +++ b/drivers/misc/mediatek/connectivity/conninfra/platform/include/consys_hw.h
+@@ -96,7 +96,7 @@
+ typedef int(*CONSYS_PLT_SUBSYS_STATUS_UPDATE)(bool on, int radio);
+ 
+ typedef unsigned int(*CONSYS_PLT_GET_HW_VER)(void);
+-typedef int(*CONSYS_PLT_THERMAL_QUERY)(void);
++typedef int (*CONSYS_PLT_THERMAL_QUERY)(int *celsius);
+ 
+ typedef int(*CONSYS_PLT_ENABLE_POWER_DUMP)(void);
+ typedef int(*CONSYS_PLT_RESET_POWER_STATE)(void);
 @@ -223,16 +223,13 @@
  *                  F U N C T I O N   D E C L A R A T I O N S
  ********************************************************************************
@@ -214,6 +223,15 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  
  int consys_hw_therm_query(int *temp_ptr)
  {
+@@ -429,7 +408,7 @@
+ 		ret = _consys_hw_conninfra_wakeup();
+ 		if (ret)
+ 			return CONNINFRA_ERR_WAKEUP_FAIL;
+-		*temp_ptr = consys_hw_ops->consys_plt_thermal_query();
++		ret = consys_hw_ops->consys_plt_thermal_query(temp_ptr);
+ 		_consys_hw_conninfra_sleep();
+ 	} else
+ 		ret = -1;
 @@ -519,7 +498,7 @@
  		pr_err("[%s] wake up fail. drv={%d] raise=[%d] ret=[%d]\n",
  			__func__, drv_type, raise, ret);
@@ -521,7 +539,23 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  #if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
  #include <aee.h>
  #endif
-@@ -242,27 +241,20 @@
+@@ -69,7 +68,6 @@
+ static int opfunc_power_off(struct msg_op_data *op);
+ static int opfunc_chip_rst(struct msg_op_data *op);
+ static int opfunc_pre_cal(struct msg_op_data *op);
+-static int opfunc_therm_ctrl(struct msg_op_data *op);
+ static int opfunc_rfspi_read(struct msg_op_data *op);
+ static int opfunc_rfspi_write(struct msg_op_data *op);
+ static int opfunc_rfspi_update_bits(struct msg_op_data *op);
+@@ -116,7 +114,6 @@
+ static const msg_opid_func conninfra_core_opfunc[] = {
+ 	[CONNINFRA_OPID_PWR_ON] = opfunc_power_on,
+ 	[CONNINFRA_OPID_PWR_OFF] = opfunc_power_off,
+-	[CONNINFRA_OPID_THERM_CTRL] = opfunc_therm_ctrl,
+ 	[CONNINFRA_OPID_RFSPI_READ] = opfunc_rfspi_read,
+ 	[CONNINFRA_OPID_RFSPI_WRITE] = opfunc_rfspi_write,
+ 	[CONNINFRA_OPID_RFSPI_UPDATE_BITS] = opfunc_rfspi_update_bits,
+@@ -242,27 +239,20 @@
  	pr_info("Connsys status: %s", buf);
  }
  
@@ -563,7 +597,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  
  static int opfunc_power_on_internal(unsigned int drv_type)
  {
-@@ -306,6 +298,12 @@
+@@ -306,6 +296,12 @@
  		osal_unlock_sleepable_lock(&infra_ctx->core_lock);
  		return ret;
  	}
@@ -576,7 +610,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  	if (g_conninfra_ctx.infra_drv_status == DRV_STS_POWER_OFF) {
  		g_conninfra_ctx.infra_drv_status = DRV_STS_POWER_ON;
  		ret = consys_hw_enable_power_dump();
-@@ -318,9 +316,6 @@
+@@ -318,9 +314,6 @@
  
  	g_conninfra_ctx.drv_inst[drv_type].drv_status = DRV_STS_POWER_ON;
  
@@ -586,7 +620,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  	pr_info("[Conninfra Pwr On] BT=[%d] FM=[%d] GPS=[%d] WF=[%d]",
  			infra_ctx->drv_inst[CONNDRV_TYPE_BT].drv_status,
  			infra_ctx->drv_inst[CONNDRV_TYPE_FM].drv_status,
-@@ -370,6 +365,7 @@
+@@ -370,6 +363,7 @@
  		atomic_set(&g_conninfra_ctx.power_dump_enable, 0);
  		if (g_conninfra_ctx.infra_drv_status == DRV_STS_POWER_OFF) {
  			pr_warn("Connsys already off, do nothing for force off\n");
@@ -594,7 +628,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  			return 0;
  		}
  		/* Turn off subsys VCN and update record */
-@@ -408,7 +404,12 @@
+@@ -408,7 +402,12 @@
  			atomic_set(&g_conninfra_ctx.power_dump_enable, 0);
  		/* POWER OFF SEQUENCE */
  		/* VCNx disable */
@@ -608,7 +642,103 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  
  		conninfra_core_wake_lock_get();
  		ret = consys_hw_pwr_off(curr_status, drv_type);
-@@ -2175,18 +2176,21 @@
+@@ -781,34 +780,6 @@
+ }
+ 
+ 
+-static int opfunc_therm_ctrl(struct msg_op_data *op)
+-{
+-	static DEFINE_RATELIMIT_STATE(_rs, 10 * HZ, 1);
+-	int ret = -1;
+-	int *data_ptr = (int*)op->op_data[0];
+-
+-	if (g_conninfra_ctx.infra_drv_status != DRV_STS_POWER_ON) {
+-		*data_ptr = 0;
+-		return 0;
+-	}
+-
+-	ret = osal_lock_sleepable_lock(&g_conninfra_ctx.core_lock);
+-	if (ret) {
+-		pr_err("[%s] core_lock fail!!", __func__);
+-		return 0;
+-	}
+-
+-	if (data_ptr)
+-		ret = consys_hw_therm_query(data_ptr);
+-
+-	osal_unlock_sleepable_lock(&g_conninfra_ctx.core_lock);
+-
+-	if (__ratelimit(&_rs))
+-		_status_dump();
+-	conninfra_detect_time_change();
+-	return ret;
+-}
+-
+ 
+ static int opfunc_rfspi_read(struct msg_op_data *op)
+ {
+@@ -1647,33 +1618,33 @@
+ 	return 0;
+ }
+ 
+-int conninfra_core_thermal_query(int *temp_val)
+-{
+-#define PRINT_TEMP_THRESHOLD 60
+-	int ret = 0;
+-	struct conninfra_ctx *infra_ctx = &g_conninfra_ctx;
+-	static DEFINE_RATELIMIT_STATE(_rs, 10 * HZ, 1);
+-
+-	if (temp_val == NULL)
+-		return -1;
+-
+-	ret = msg_thread_send_wait_1(&infra_ctx->msg_ctx,
+-		CONNINFRA_OPID_THERM_CTRL, 0,
+-		(size_t) temp_val);
+-	if (ret) {
+-		pr_info("thermal query fail ret=%d\n", ret);
+-		return ret;
+-	}
+-
+-	ratelimit_set_flags(&_rs, RATELIMIT_MSG_ON_RELEASE);
+-	if (__ratelimit(&_rs) || *temp_val > PRINT_TEMP_THRESHOLD)
+-		pr_info("ret=[%d] temp=[%d]\n", ret, *temp_val);
+-
+-	if (*temp_val >= CONNINFRA_MAX_TEMP)
+-		conninfra_trigger_whole_chip_rst(CONNDRV_TYPE_CONNINFRA, "thermal is too high");
+-
+-	return ret;
+-}
++/* core_lock also serializes power transitions. Do not hand a pointer
++ * into the caller's stack to a worker that can outlive its timeout.
++ */
++int conninfra_core_thermal_query(int *temp_val)
++{
++	struct conninfra_ctx *ctx = &g_conninfra_ctx;
++	static DEFINE_RATELIMIT_STATE(rs, 10 * HZ, 1);
++	int ret;
++
++	ret = osal_lock_sleepable_lock(&ctx->core_lock);
++	if (ret)
++		return ret;
++	if (ctx->infra_drv_status != DRV_STS_POWER_ON || conninfra_core_is_rst_locking()) {
++		ret = -ENODATA;
++	} else {
++		ret = consys_hw_therm_query(temp_val);
++		if (!ret) {
++			if (__ratelimit(&rs))
++				_status_dump();
++			conninfra_detect_time_change();
++		}
++	}
++	osal_unlock_sleepable_lock(&ctx->core_lock);
++	if (!ret && *temp_val >= CONNINFRA_MAX_TEMP)
++		conninfra_trigger_whole_chip_rst(CONNDRV_TYPE_CONNINFRA, "thermal is too high");
++	return ret;
++}
+ 
+ void conninfra_core_clock_fail_dump_cb(void)
+ {
+@@ -2175,18 +2146,21 @@
                                 conninfra_core_cb_opfunc, CONNINFRA_CB_OPID_MAX);
  	if (ret) {
  		pr_err("callback msg thread init fail(%d)\n", ret);
@@ -637,7 +767,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  	}
  
  	INIT_WORK(&infra_ctx->cal_info.pre_cal_work, conninfra_core_pre_cal_work_handler);
-@@ -2223,7 +2227,7 @@
+@@ -2223,7 +2197,7 @@
  	osal_sleepable_lock_deinit(&infra_ctx->core_lock);
  	osal_wake_lock_deinit(&conninfra_wake_lock);
  
@@ -648,7 +778,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  }
 --- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877.c
 +++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877.c
-@@ -10,9 +10,6 @@
+@@ -10,10 +10,9 @@
  #include <linux/math64.h>
  #include <linux/of.h>
  #include <linux/types.h>
@@ -656,9 +786,12 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
 -
 -#include <connectivity_build_in_adapter.h>
  
++#include <linux/platform_device.h>
++#include "mt6635_temp.h"
  #include "osal.h"
  #include "conninfra.h"
-@@ -27,7 +24,6 @@
+ #include "conninfra_conf.h"
+@@ -27,7 +26,6 @@
  #include "mt6877_consys_reg_offset.h"
  #include "mt6877_connsyslog.h"
  #include "clock_mng.h"
@@ -666,7 +799,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  
  /*******************************************************************************
  *                         C O M P I L E R   F L A G S
-@@ -59,10 +55,7 @@
+@@ -59,12 +57,9 @@
  *                  F U N C T I O N   D E C L A R A T I O N S
  ********************************************************************************
  */
@@ -675,9 +808,12 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  static unsigned int consys_soc_chipid_get_mt6877(void);
 -static void consys_clock_fail_dump_mt6877(void);
  static unsigned int consys_get_hw_ver_mt6877(void);
- static int consys_thermal_query_mt6877(void);
+-static int consys_thermal_query_mt6877(void);
++static int consys_thermal_query_mt6877(int *celsius);
  /* Power state relative */
-@@ -80,12 +73,6 @@
+ static int consys_enable_power_dump_mt6877(void);
+ static int consys_reset_power_state_mt6877(void);
+@@ -80,12 +75,6 @@
  */
  
  struct consys_hw_ops_struct g_consys_hw_ops_mt6877 = {
@@ -690,7 +826,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  	.consys_plt_co_clock_type = consys_co_clock_type_mt6877,
  
  	/* POS */
-@@ -105,7 +92,6 @@
+@@ -105,7 +94,6 @@
  	.consys_plt_is_rc_mode_enable = consys_is_rc_mode_enable_mt6877,
  
  	/* debug */
@@ -698,7 +834,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  	.consys_plt_get_hw_ver = consys_get_hw_ver_mt6877,
  
  	.consys_plt_spi_read = consys_spi_read_mt6877,
-@@ -125,22 +111,15 @@
+@@ -125,22 +113,15 @@
  
  extern struct consys_hw_ops_struct g_consys_hw_ops_mt6877;
  extern struct consys_reg_mng_ops g_dev_consys_reg_ops_mt6877;
@@ -721,7 +857,7 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  static struct consys_plat_thermal_data_mt6877 g_consys_plat_therm_data;
  
  
-@@ -163,61 +142,11 @@
+@@ -163,61 +144,11 @@
  		return CONNSYS_CLOCK_SCHEMATIC_26M_COTMS;
  }
  
@@ -783,18 +919,47 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
  int consys_enable_power_dump_mt6877(void)
  {
  	/* Return success because sleep count dump is enable on POS */
-@@ -422,24 +351,11 @@
+@@ -393,112 +324,49 @@
+ 	memcpy(&g_consys_plat_therm_data, input, sizeof(struct consys_plat_thermal_data_mt6877));
+ }
  
- int consys_thermal_query_mt6877(void)
- {
+-static int calculate_thermal_temperature(int y)
+-{
+-	struct consys_plat_thermal_data_mt6877 *data = &g_consys_plat_therm_data;
+-	int t;
+-	int const_offset = 25;
+-
+-	/*
+-	 *    MT6635 E1 : read 0x02C = 0x66358A00
+-	 *    MT6635 E2 : read 0x02C = 0x66358A10
+-	 *    MT6635 E3 : read 0x02C = 0x66358A11
+-	 */
+-	if (conn_hw_env.adie_hw_version == 0x66358A10 ||
+-		conn_hw_env.adie_hw_version == 0x66358A11)
+-		const_offset = 28;
+-
+-	/* temperature = (y-b)*slope + (offset)?*/
+-	/* TODO: offset + 25 : this is only for E1, E2 is 28 */
+-	t = (y - (data->thermal_b == 0 ? 0x36 : data->thermal_b)) *
+-			((data->slop_molecule + 209) / 100) + (data->offset + const_offset);
+-
+-	pr_info("y=[%d] b=[%d] constOffset=[%d] [%d] [%d] => t=[%d]\n",
+-			y, data->thermal_b, const_offset, data->slop_molecule, data->offset,
+-			t);
+-
+-	return t;
+-}
+-
+-int consys_thermal_query_mt6877(void)
+-{
 -#define THERMAL_DUMP_NUM	11
 -#define LOG_TMP_BUF_SZ		256
 -#define TEMP_SIZE		13
- #define CONN_GPT2_CTRL_BASE	0x18007000
- #define CONN_GPT2_CTRL_AP_EN	0x38
- 
- 	void __iomem *addr = NULL;
- 	int cal_val, res = 0;
+-#define CONN_GPT2_CTRL_BASE	0x18007000
+-#define CONN_GPT2_CTRL_AP_EN	0x38
+-
+-	void __iomem *addr = NULL;
+-	int cal_val, res = 0;
 -	/* Base: 0x1800_2000, CONN_TOP_THERM_CTL */
 -	const unsigned int thermal_dump_crs[THERMAL_DUMP_NUM] = {
 -		0x00, 0x04, 0x08, 0x0c,
@@ -805,13 +970,36 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
 -	char tmp_buf[LOG_TMP_BUF_SZ] = {'\0'};
 -	unsigned int i;
 -	unsigned int efuse0, efuse1, efuse2, efuse3;
- 
- 	addr = ioremap(CONN_GPT2_CTRL_BASE, 0x100);
- 	if (addr == NULL) {
-@@ -470,20 +386,6 @@
- 	cal_val = CONSYS_REG_READ(CONN_THERM_CTL_THERMEN3_ADDR);
- 	cal_val = (cal_val >> 8) & 0x7f;
- 
+-
+-	addr = ioremap(CONN_GPT2_CTRL_BASE, 0x100);
+-	if (addr == NULL) {
+-		pr_err("GPT2_CTRL_BASE remap fail");
+-		return -1;
+-	}
+-
+-	connsys_adie_top_ck_en_ctl_mt6877(true);
+-
+-	/* Hold Semaphore, TODO: may not need this, because
+-		thermal cr seperate for different  */
+-	if (consys_sema_acquire_timeout_mt6877(CONN_SEMA_THERMAL_INDEX, CONN_SEMA_TIMEOUT) == CONN_SEMA_GET_FAIL) {
+-		pr_err("[THERM QRY] Require semaphore fail\n");
+-		connsys_adie_top_ck_en_ctl_mt6877(false);
+-		iounmap(addr);
+-		return -1;
+-	}
+-
+-	/* therm cal en */
+-	CONSYS_SET_BIT(CONN_THERM_CTL_THERMEN3_ADDR, (0x1 << 19));
+-	/* GPT2 En */
+-	CONSYS_REG_WRITE(addr + CONN_GPT2_CTRL_AP_EN, 0x1);
+-
+-	/* thermal trigger */
+-	CONSYS_SET_BIT(CONN_THERM_CTL_THERMEN3_ADDR, (0x1 << 18));
+-	udelay(500);
+-	/* get thermal value */
+-	cal_val = CONSYS_REG_READ(CONN_THERM_CTL_THERMEN3_ADDR);
+-	cal_val = (cal_val >> 8) & 0x7f;
+-
 -	/* thermal debug dump */
 -	efuse0 = CONSYS_REG_READ(CONN_INFRA_SYSRAM_SW_CR_A_DIE_EFUSE_DATA_0);
 -	efuse1 = CONSYS_REG_READ(CONN_INFRA_SYSRAM_SW_CR_A_DIE_EFUSE_DATA_1);
@@ -826,9 +1014,88 @@ Subject: [PATCH] conninfra: couple the MT6877 power sequence to the board driver
 -	pr_info("[%s] efuse:[0x%08x][0x%08x][0x%08x][0x%08x] thermal dump: %s",
 -		__func__, efuse0, efuse1, efuse2, efuse3, tmp_buf);
 -
- 	res = calculate_thermal_temperature(cal_val);
+-	res = calculate_thermal_temperature(cal_val);
+-
+-	/* GPT2 disable */
+-	CONSYS_REG_WRITE(addr + CONN_GPT2_CTRL_AP_EN, 0);
+-
+-	/* disable */
+-	CONSYS_CLR_BIT(CONN_THERM_CTL_THERMEN3_ADDR, (0x1 << 19));
+-
+-	consys_sema_release_mt6877(CONN_SEMA_THERMAL_INDEX);
+-	connsys_adie_top_ck_en_ctl_mt6877(false);
+-
+-	iounmap(addr);
+-
+-	return res;
+-}
++static void __iomem *therm_gpt;
++
++int mt6877_therm_map_timer(struct platform_device *pdev)
++{
++	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++
++	if (!res || res->start != 0x18007038 || resource_size(res) != sizeof(u32))
++		return -EINVAL;
++	/* This register lies in the larger WLAN AXI window. */
++	therm_gpt = devm_ioremap(&pdev->dev, res->start, sizeof(u32));
++	return therm_gpt ? 0 : -ENOMEM;
++}
++
++static int consys_thermal_query_mt6877(int *celsius)
++{
++	const struct consys_plat_thermal_data_mt6877 *trim = &g_consys_plat_therm_data;
++	u32 timer, sample;
++	int ret = -ETIMEDOUT;
++
++	if (connsys_adie_top_ck_en_ctl_mt6877(true))
++		goto disable;
++	if (consys_sema_acquire_timeout_mt6877(CONN_SEMA_THERMAL_INDEX,
++					      CONN_SEMA_TIMEOUT) == CONN_SEMA_GET_FAIL)
++		goto disable;
++
++	/* Do not disarm GPT2 if the firmware had already enabled it. */
++	timer = readl(therm_gpt);
++	CONSYS_SET_BIT(CONN_THERM_CTL_THERMEN3_ADDR, BIT(19));
++	writel(timer | BIT(0), therm_gpt);
++	CONSYS_SET_BIT(CONN_THERM_CTL_THERMEN3_ADDR, BIT(18));
++	udelay(500);
++	sample = (CONSYS_REG_READ(CONN_THERM_CTL_THERMEN3_ADDR) >> 8) & 0x7f;
++	writel(timer, therm_gpt);
++	CONSYS_CLR_BIT(CONN_THERM_CTL_THERMEN3_ADDR, BIT(19));
++	consys_sema_release_mt6877(CONN_SEMA_THERMAL_INDEX);
++	*celsius = mt6635_temperature(conn_hw_env.adie_hw_version, sample, trim->thermal_b,
++				      trim->slop_molecule, trim->offset);
++	ret = 0;
++disable:
++	if (connsys_adie_top_ck_en_ctl_mt6877(false))
++		return -ETIMEDOUT;
++	return ret;
++}
  
- 	/* GPT2 disable */
+ static unsigned long long consys_soc_timestamp_get_mt6877(void)
+ {
+--- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/include/mt6877.h
++++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/include/mt6877.h
+@@ -41,6 +41,8 @@
+ 	int offset;
+ };
+ 
++struct platform_device;
++int mt6877_therm_map_timer(struct platform_device *pdev);
+ int consys_platform_spm_conn_ctrl_mt6877(unsigned int enable);
+ int consys_co_clock_type_mt6877(void);
+ void update_thermal_data_mt6877(struct consys_plat_thermal_data_mt6877* input);
+--- a/drivers/misc/mediatek/connectivity/conninfra/core/include/conninfra_core.h
++++ b/drivers/misc/mediatek/connectivity/conninfra/core/include/conninfra_core.h
+@@ -157,7 +157,6 @@
+ typedef enum {
+ 	CONNINFRA_OPID_PWR_ON 			= 0,
+ 	CONNINFRA_OPID_PWR_OFF			= 1,
+-	CONNINFRA_OPID_THERM_CTRL		= 2,
+ 	CONNINFRA_OPID_RFSPI_READ		= 5,
+ 	CONNINFRA_OPID_RFSPI_WRITE		= 6,
+ 	CONNINFRA_OPID_ADIE_TOP_CK_EN_ON	= 7,
 --- a/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_pos.c
 +++ b/drivers/misc/mediatek/connectivity/conninfra/platform/mt6877/mt6877_pos.c
 @@ -5,7 +5,6 @@

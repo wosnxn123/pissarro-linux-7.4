@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/iio/adc/mediatek,mt6359-auxadc.h>
 /* Keep io-channels from mt6877.dts (not the vendor channel name suffix).
  * The Pissarro mt6853 Makefile branch does not use the LCD thermistor.
  */
@@ -79,7 +80,81 @@
 		#thermal-sensor-cells = <0>;
 	};
 
+	power_therm: pmic-thermal {
+		compatible = "xiaomi,pissarro-mt6359p-thermal";
+		mediatek,pmic = <&main_pmic>;
+		#thermal-sensor-cells = <1>;
+		io-channels = <&pmic_auxadc MT6359_AUXADC_CHIP_TEMP>,
+			      <&pmic_auxadc MT6359_AUXADC_VCORE_TEMP>,
+			      <&pmic_auxadc MT6359_AUXADC_VPROC_TEMP>,
+			      <&pmic_auxadc MT6359_AUXADC_VGPU_TEMP>,
+			      <&pmic_auxadc MT6359_AUXADC_TSX_TEMP>,
+			      <&pmic_auxadc MT6359_AUXADC_DCXO_TEMP>;
+		io-channel-names = "chip", "vcore", "vproc", "vgpu", "tsx", "dcxo";
+	};
+
 	thermal-zones {
+		/* MT6877 tzbatt_initcfg.h enables only trip 0. Use a clean
+		 * shutdown rather than the old sysrst cooler's forced reset.
+		 */
+		mtktsbattery {
+			thermal-sensors = <&pack>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical {
+					temperature = <60000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		/* MT6877 tspmic_settings.h: mtktspmic_TEMP_CRIT. */
+		mtktspmic {
+			thermal-sensors = <&power_therm 0>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical { temperature = <150000>; hysteresis = <0>; type = "critical"; };
+			};
+		};
+		mt6359vcore {
+			thermal-sensors = <&power_therm 1>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical { temperature = <150000>; hysteresis = <0>; type = "critical"; };
+			};
+		};
+		mt6359vproc {
+			thermal-sensors = <&power_therm 2>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical { temperature = <150000>; hysteresis = <0>; type = "critical"; };
+			};
+		};
+		mt6359vgpu {
+			thermal-sensors = <&power_therm 3>;
+			polling-delay-passive = <0>;
+			polling-delay = <1000>;
+			trips {
+				critical { temperature = <150000>; hysteresis = <0>; type = "critical"; };
+			};
+		};
+		/* Rely's oscillator conversions saturate below the die trip. */
+		mt6359tsx {
+			thermal-sensors = <&power_therm 4>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
+		mt6359dcxo {
+			thermal-sensors = <&power_therm 5>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
+
 		/* MT6877 tzcpu_initcfg.h: 200 ms, adaptive 57 C, sysrst 117 C. */
 		mtktscpu {
 			thermal-sensors = <&lvts>;

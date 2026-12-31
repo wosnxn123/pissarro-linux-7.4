@@ -1,0 +1,26 @@
+Subject: [PATCH] thermal: mediatek: monitor MT6359P junction and oscillator sensors
+
+--- a/drivers/thermal/mediatek/Kconfig
++++ b/drivers/thermal/mediatek/Kconfig
+@@ -17,6 +17,14 @@
+ 	  Requires the calibration words supplied by the MediaTek bootloader
+ 	  and a thermal zone for the aggregate junction temperature.
+ 
++config MT6877_PMIC_THERMAL
++	bool "Pissarro MT6359P temperature sensors"
++	depends on ARCH_MEDIATEK && MTK_THERMAL=y && MEDIATEK_MT6359_AUXADC=y
++	help
++	  Convert the MT6359P AUXADC readings using the trim registers on
++	  MT6877 Pissarro boards. The existing IIO provider owns all ADC
++	  conversions, including the headset and oscillator channels.
++
+ config MTK_SOC_THERMAL
+ 	tristate "AUXADC temperature sensor driver for MediaTek SoCs"
+ 	depends on HAS_IOMEM
+--- a/drivers/thermal/mediatek/Makefile
++++ b/drivers/thermal/mediatek/Makefile
+@@ -1,3 +1,4 @@
+ obj-$(CONFIG_MTK_SOC_THERMAL)	+= auxadc_thermal.o
+ obj-$(CONFIG_MTK_LVTS_THERMAL)	+= lvts_thermal.o
+ obj-$(CONFIG_MT6877_LVTS_THERMAL) += mt6877_lvts.o
++obj-$(CONFIG_MT6877_PMIC_THERMAL) += mt6877_pmic.o

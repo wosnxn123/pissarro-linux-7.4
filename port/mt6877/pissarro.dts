@@ -155,9 +155,10 @@
 	i2c-bus {
 		#address-cells = <1>;
 		#size-cells = <0>;
-		fuel-gauge@55 {
+		pack: fuel-gauge@55 {
 			compatible = "xiaomi,pissarro-gauge";
 			reg = <0x55>;
+			#thermal-sensor-cells = <0>;
 		};
 	};
 };

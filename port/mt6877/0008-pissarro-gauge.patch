@@ -67,7 +67,7 @@
  	di->unseal_key = bq27xxx_chip_data[di->chip].unseal_key;
  	di->dm_regs    = bq27xxx_chip_data[di->chip].dm_regs;
  	di->opts       = bq27xxx_chip_data[di->chip].opts;
-@@ -2265,7 +2273,15 @@
+@@ -2265,7 +2273,16 @@
  	psy_desc->properties = bq27xxx_chip_data[di->chip].props;
  	psy_desc->num_properties = bq27xxx_chip_data[di->chip].props_size;
  	psy_desc->get_property = bq27xxx_battery_get_property;
@@ -75,6 +75,7 @@
 +	psy_desc->external_power_changed = bq27xxx_external_power_changed;
 +	if (autodetect) {
 +		psy_desc->name = "battery";
++		psy_desc->no_thermal = true; /* Use the DT zone with its critical trip. */
 +		psy_desc->properties = pissarro_battery_props;
 +		psy_desc->num_properties = ARRAY_SIZE(pissarro_battery_props);
 +		psy_desc->get_property = pissarro_battery_get;
@@ -84,7 +85,7 @@
  
  	/* Cancel the poll work after the power_supply is unregistered. */
  	ret = devm_delayed_work_autocancel(di->dev, &di->work,
-@@ -2278,7 +2294,16 @@
+@@ -2278,7 +2295,20 @@
  		return dev_err_probe(di->dev, PTR_ERR(di->bat),
  				     "failed to register battery\n");
  
@@ -92,7 +93,11 @@
 +	if (autodetect) {
 +		struct power_supply_config cfg = { .drv_data = di };
 +		struct power_supply *bms;
++		struct thermal_zone_device *tz;
 +
++		tz = devm_thermal_of_zone_register(di->dev, 0, di->bat, &pissarro_pack_ops);
++		if (IS_ERR(tz))
++			return dev_err_probe(di->dev, PTR_ERR(tz), "pack thermal zone\n");
 +		bms = devm_power_supply_register(di->dev, &pissarro_bms_desc, &cfg);
 +		if (IS_ERR(bms))
 +			return dev_err_probe(di->dev, PTR_ERR(bms), "failed to register bms\n");

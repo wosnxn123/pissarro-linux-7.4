@@ -4,12 +4,17 @@ local domains=/power-controller@10006000/power-controller supply radio_mem
 expect i "$domains/power-domain@7" reg 7
 expect i "$host" power-domains "$(fdtget -t i "$tree" "$domains" phandle) 7"
 expect s "$host" compatible mediatek,mt6877-consys
-expect s /mt6635 compatible xiaomi,pissarro-mt6635
-expect i /mt6635 mediatek,host "$(fdtget -t i "$tree" "$host" phandle)"
-expect i /mt6635 mediatek,gnss "$(fdtget -t i "$tree" "$gps" phandle)"
-expect i /mt6635 mediatek,pmic "$(fdtget -t i "$tree" "$pmic" phandle)"
+local radio=/mt6635@18007038
+expect s "$radio" compatible xiaomi,pissarro-mt6635
+expect x "$radio" reg '0 18007038 0 4'
+expect i "$radio" '#thermal-sensor-cells' 0
+expect i /thermal-zones/mtktswmt thermal-sensors "$(fdtget -t i "$tree" "$radio" phandle)"
+expect i /thermal-zones/mtktswmt polling-delay 0
+expect i "$radio" mediatek,host "$(fdtget -t i "$tree" "$host" phandle)"
+expect i "$radio" mediatek,gnss "$(fdtget -t i "$tree" "$gps" phandle)"
+expect i "$radio" mediatek,pmic "$(fdtget -t i "$tree" "$pmic" phandle)"
 for supply in vcn13 vcn18 vcn33-1 vcn33-2; do
-    expect i /mt6635 "$supply-supply" "$(fdtget -t i "$tree" "$pmic/regulators/ldo_${supply/-/_}" phandle)"
+    expect i "$radio" "$supply-supply" "$(fdtget -t i "$tree" "$pmic/regulators/ldo_${supply/-/_}" phandle)"
 done
 while read -r dev name size; do
     radio_mem=/reserved-memory/$name-reserve-memory

@@ -13,6 +13,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/soc/mediatek/mt6877-display.h>
 #include <linux/suspend.h>
+#include <linux/thermal.h>
 #include "conn_power_throttling.h"
 #include "conninfra_conf.h"
 #include "conninfra_core.h"
@@ -260,15 +261,42 @@ static void load_firmware(struct work_struct *work)
 	complete_all(&started);
 }
 
+static int mt6635_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	int celsius, ret;
+
+	/* complete_all() publishes start_result. Do not wait for userspace
+	 * or touch the radio before the firmware loader has finished.
+	 */
+	*temp = THERMAL_TEMP_INVALID;
+	if (!try_wait_for_completion(&started) || start_result)
+		return 0;
+	ret = conninfra_core_thermal_query(&celsius);
+	if (ret == -ENODATA)
+		return 0;
+	if (ret)
+		return ret;
+	*temp = celsius * 1000;
+	return 0;
+}
+
+static const struct thermal_zone_device_ops mt6635_thermal_ops = {
+	.get_temp = mt6635_get_temp,
+};
+
 static int pissarro_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	struct thermal_zone_device *tz;
 	struct device_node *np;
 	int ret;
 
 	if (!of_machine_is_compatible("xiaomi,pissarro") ||
 	    !of_machine_is_compatible("mediatek,mt6877") || host)
 		return -ENODEV;
+	ret = mt6877_therm_map_timer(pdev);
+	if (ret)
+		return ret;
 	ret = pmic_mng_init(pdev, NULL, &mt6877_plat_data);
 	if (ret)
 		return dev_err_probe(dev, ret, "MT6359P RF rails\n");
@@ -304,6 +332,11 @@ static int pissarro_probe(struct platform_device *pdev)
 	ret = consys_hw_init(host);
 	if (ret)
 		goto detach;
+	tz = devm_thermal_of_zone_register(dev, 0, NULL, &mt6635_thermal_ops);
+	if (IS_ERR(tz)) {
+		ret = PTR_ERR(tz);
+		goto unmap;
+	}
 	loader.parent = dev;
 	ret = misc_register(&loader);
 	if (ret)

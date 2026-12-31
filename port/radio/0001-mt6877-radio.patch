@@ -13,7 +13,7 @@ both MT6359P common rails are available.
  
 +config MT6877_CONNECTIVITY
 +	bool "Xiaomi Pissarro MT6877 connectivity"
-+	depends on ARCH_MEDIATEK && ARM64 && OF_RESERVED_MEM && PM
++	depends on ARCH_MEDIATEK && ARM64 && OF_RESERVED_MEM && PM && THERMAL_OF
 +	depends on MTK_SCPSYS_PM_DOMAINS && REGULATOR_MT6359 && BT && CFG80211
 +	help
 +	  Build the MT6635 combo, GNSS data link, AP BTIF and gen4m WLAN

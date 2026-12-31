@@ -28,6 +28,8 @@
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_gauge_data.h"
 #include "../port/mt6877/linux/drivers/rtc/pissarro-rtc.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
+#include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_pmic_cal.h"
+#include "../port/radio/linux/drivers/misc/mediatek/connectivity/common/mt6635_temp.h"
 
 static void fail(const char *message)
 {
@@ -129,6 +131,48 @@ static void check_gauge(void)
 	if (pissarro_mac_valid(name, PISSARRO_DEVICE_NAME, 8) || pissarro_pack_uv(cells))
 		fail("fuel gauge frame length or missing cell");
 	puts("Pissarro gauge model, checksum, frame size and dual-cell conversion passed");
+}
+
+static void check_power_temperatures(void)
+{
+	struct mt6359p_trim trim;
+	int t;
+
+	if (!pissarro_pack_deci_c(2675, &t) || t != -55 ||
+	    !pissarro_pack_deci_c(2980, &t) || t != 250 ||
+	    !pissarro_pack_deci_c(3329, &t) || t != 599 ||
+	    !pissarro_pack_deci_c(3330, &t) || t != 600 ||
+	    pissarro_pack_deci_c(0, &t) || pissarro_pack_deci_c(0xffff, &t))
+		fail("Pissarro battery temperature / critical boundary");
+	/* ELR8: no trim, valid trim, missing slope id, both slope signs,
+	 * invalid golden reference and corrupt VTS. mV rounding is significant.
+	 */
+	if (!mt6359p_decode_trim(&trim, 0, 0, 0) ||
+	    !mt6359p_die_temp(&trim, 1600, &t) || t != 25000 ||
+	    mt6359p_die_temp(&trim, 0, &t) || mt6359p_die_temp(&trim, 4095, &t) ||
+	    !mt6359p_decode_trim(&trim, 0x72fe, 0xe800, 1) ||
+	    !mt6359p_die_temp(&trim, 2048, &t) || t != 25000 ||
+	    !mt6359p_die_temp(&trim, 1536, &t) || t < 145700 || t > 145900 ||
+	    !mt6359p_decode_trim(&trim, 0x720b, 2048, 0) ||
+	    !mt6359p_die_temp(&trim, 2048, &t) || t < 11000 || t > 11200 ||
+	    !mt6359p_decode_trim(&trim, 0x728b, 2048, 0) ||
+	    !mt6359p_die_temp(&trim, 2048, &t) || t < 39700 || t > 40000 ||
+	    !mt6359p_decode_trim(&trim, 0x4001, 1600, 1) ||
+	    !mt6359p_die_temp(&trim, 1600, &t) || t != 26500 ||
+	    mt6359p_decode_trim(&trim, 0x7201, 0, 1) ||
+	    mt6359p_decode_trim(&trim, 0xffff, 0xffff, 0))
+		fail("MT6359P thermal trim and ADC conversion");
+	if (mt6359p_tsx_temp(32382) != 25500 || mt6359p_tsx_temp(16331) != 50000 ||
+	    mt6359p_tsx_temp(5339) != 85000 || mt6359p_tsx_temp(3000) != 85000 ||
+	    mt6359p_dcxo_temp(14000) != -11529 || mt6359p_dcxo_temp(25000) != -40000 ||
+	    mt6359p_dcxo_temp(10000) != 117648 || mt6359p_dcxo_temp(9000) != 120000)
+		fail("MT6359P oscillator temperature bounds");
+	if (mt6635_temperature(0x66358a00, 54, 0, 0, 0) != 25 ||
+	    mt6635_temperature(0x66358a10, 54, 0, 0, 0) != 28 ||
+	    mt6635_temperature(0x66358a11, 36, 52, 11, 3) != -1 ||
+	    mt6635_temperature(0x66358a11, 100, 54, 31, 0) != 120)
+		fail("MT6635 RF die revisions and signed temperatures");
+	puts("Battery shutdown boundary, MT6359P trim, oscillator and MT6635 RF samples passed");
 }
 
 static void check_lvts(void)
@@ -565,6 +609,7 @@ int main(void)
 	check_rtc();
 	check_zram();
 	check_lvts();
+	check_power_temperatures();
 	check_gauge();
 	check_source();
 	check_program("/memory64");

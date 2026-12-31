@@ -28,7 +28,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     REGULATOR_MT6359 KEYBOARD_MTK_PMIC KEYBOARD_MT6779 MEDIATEK_WATCHDOG I2C_MT65XX \
     RTC_DRV_MT6397 RTC_DRV_PL031 RTC_HCTOSYS RTC_INTF_DEV \
     THERMAL_OF GENERIC_ADC_THERMAL MEDIATEK_MT6577_AUXADC \
-    MT6877_LVTS_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
+    MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
     MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 TOUCHSCREEN_GOODIX_GT9896 \
     SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD PCI PCI_ECAM \
     EXTCON PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_F_MTP LEDS_CLASS \
@@ -86,7 +86,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \
     drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \
     drivers/soc/mediatek/mt6877-bootinfo.o drivers/soc/mediatek/mt6877-md1.o \
-    drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_lvts.o \
+    drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_{lvts,pmic}.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
     drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \

@@ -39,8 +39,10 @@
  * would automatically power it up at probe, before the supply votes.
  */
 / {
-	mt6635 {
+	mt6635_therm: mt6635@18007038 {
 		compatible = "xiaomi,pissarro-mt6635";
+		reg = <0 0x18007038 0 4>; /* CONN GPT2 AP enable */
+		#thermal-sensor-cells = <0>;
 		mediatek,host = <&consys>;
 		mediatek,gnss = <&gps>;
 		mediatek,pmic = <&main_pmic>;
@@ -48,5 +50,14 @@
 		vcn18-supply = <&vcn18>;
 		vcn33-1-supply = <&vcn33_1>;
 		vcn33-2-supply = <&vcn33_2>;
+	};
+
+	thermal-zones {
+		/* WMT queries the RF die on demand, not the Wi-Fi board NTC. */
+		mtktswmt {
+			thermal-sensors = <&mt6635_therm>;
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+		};
 	};
 };

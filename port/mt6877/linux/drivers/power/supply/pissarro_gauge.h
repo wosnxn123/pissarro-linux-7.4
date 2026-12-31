@@ -6,6 +6,7 @@
  * gauge, charging policy or authentication state belongs here.
  */
 #include <linux/string.h>
+#include <linux/thermal.h>
 #include "pissarro_gauge_data.h"
 
 static int pissarro_mac_read(struct bq27xxx_device_info *di, u8 cmd, u8 *frame,
@@ -65,6 +66,11 @@ static int pissarro_battery_get(struct power_supply *psy,
 	int ret;
 
 	switch (prop) {
+	case POWER_SUPPLY_PROP_TEMP:
+		ret = bq27xxx_read(di, BQ27XXX_REG_TEMP, false);
+		if (ret < 0)
+			return ret;
+		return pissarro_pack_deci_c(ret, &val->intval) ? 0 : -ENODATA;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		ret = di->bus.read(di, 0x0c, false);
 		if (ret < 0)
@@ -99,6 +105,23 @@ static int pissarro_battery_get(struct power_supply *psy,
 		val->intval *= 2;
 	return ret;
 }
+
+static int pissarro_pack_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	struct power_supply *battery = thermal_zone_device_priv(tz);
+	union power_supply_propval sample;
+	int ret;
+
+	ret = power_supply_get_property(battery, POWER_SUPPLY_PROP_TEMP, &sample);
+	if (ret)
+		return ret;
+	*temp = sample.intval * 100;
+	return 0;
+}
+
+static const struct thermal_zone_device_ops pissarro_pack_ops = {
+	.get_temp = pissarro_pack_get_temp,
+};
 
 static int pissarro_bms_get(struct power_supply *psy,
 			   enum power_supply_property prop,

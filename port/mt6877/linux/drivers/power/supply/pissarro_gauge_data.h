@@ -9,6 +9,17 @@
 #define PISSARRO_DEVICE_NAME 0x4a
 #define PISSARRO_DASTATUS1 0x71
 
+/* Rely reports Temperature() in 0.1 C relative to 273.0 K. Raw zero
+ * and the uninitialized all-ones word are not valid pack readings.
+ */
+static inline int pissarro_pack_deci_c(int raw, int *value)
+{
+	if (raw <= 0 || raw >= 0xffff)
+		return 0;
+	*value = raw - 2730;
+	return 1;
+}
+
 static inline int pissarro_mac_valid(const unsigned char *frame, unsigned int cmd,
 				    unsigned int need)
 {
