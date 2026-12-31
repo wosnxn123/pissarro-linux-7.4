@@ -2,6 +2,7 @@
 /* Pissarro MT6359P: use the MFD's IIO provider, including its AUXADC lock. */
 #include <linux/iio/consumer.h>
 #include <linux/of_platform.h>
+#include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/thermal.h>
 
