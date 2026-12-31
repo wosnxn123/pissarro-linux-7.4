@@ -607,7 +607,7 @@ static void check_mtkaif(void)
 static void check_display(void)
 {
 	load_module("/drm_shmem_helper.ko", "");
-	load_module("/vkms.ko", "enable_cursor=0 enable_writeback=0 enable_overlay=0");
+	load_module("/vkms.ko", "enable_cursor=1 enable_writeback=1 enable_overlay=1");
 	if (mkdir("/dev/dri", 0755) || device_node("/sys/class/drm/card0/dev", "/dev/dri/card0", S_IFCHR))
 		fail("VKMS primary node");
 	check_program("/hwc64");

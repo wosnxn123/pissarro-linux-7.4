@@ -261,7 +261,7 @@ static int layering(struct drm_device *dev, void *data, struct drm_file *file)
 		hwc->layer_index++;
 	index = hwc->layer_index;
 	mutex_unlock(&hwc->lock);
-	return mtk_hwc_layers(data, index);
+	return mtk_hwc_layers(dev, data, index);
 }
 
 /* Transfer one reference to the timeline and one to the returned sync_file.
@@ -532,6 +532,7 @@ int mtk_hwc_check(struct drm_device *dev, struct drm_atomic_commit *commit)
 	struct drm_plane_state *ps;
 	struct drm_crtc_state *cs;
 	struct drm_plane *plane;
+	u32 touched = 0;
 	int i, ret;
 
 	if (!hwc)
@@ -541,6 +542,7 @@ int mtk_hwc_check(struct drm_device *dev, struct drm_atomic_commit *commit)
 		u32 idx = point_index(props, P_NEXT);
 		struct hwc_point *p;
 
+		touched |= drm_plane_mask(plane);
 		if (!idx || !ps->fb)
 			continue;
 		if (ps->crtc != hwc->primary || ps->fb->modifier != DRM_FORMAT_MOD_LINEAR)
@@ -559,6 +561,14 @@ int mtk_hwc_check(struct drm_device *dev, struct drm_atomic_commit *commit)
 		u32 present_idx = point_index(props, C_PRESENT);
 		u32 sf_idx = point_index(props, C_SF_PRESENT);
 
+		/* A partial commit may leave the same DMA buffer on another
+		 * plane. Snapshot that plane under KMS locks, not in the tail.
+		 */
+		if (cs->active && (cs->plane_mask & ~touched)) {
+			ret = drm_atomic_add_affected_planes(commit, hwc->primary);
+			if (ret)
+				return ret;
+		}
 		if (hwc->k16) {
 			ret = select_mode(cs, props);
 			if (ret)
@@ -573,16 +583,30 @@ int mtk_hwc_check(struct drm_device *dev, struct drm_atomic_commit *commit)
 }
 EXPORT_SYMBOL_GPL(mtk_hwc_check);
 
+static bool scanned_out(struct hwc_point *p, struct drm_atomic_commit *active)
+{
+	struct drm_plane_state *ps;
+	struct drm_plane *plane;
+	int i;
+
+	if (!active)
+		return false;
+	for_each_new_plane_in_state(active, plane, ps, i)
+		if (ps->fb && matches(p, ps->fb))
+			return true;
+	return false;
+}
+
 /* Move only points covered by this flip. A newer submit may already be in
  * the queue. Multiple submissions of the same scanned buffer stay held.
  */
 static void collect(struct hwc_queue *q, struct list_head *done, u32 idx,
-		    struct drm_framebuffer *fb)
+		    struct drm_atomic_commit *active)
 {
 	struct hwc_point *target = lookup(q, idx), *p, *next;
 
 	list_for_each_entry_safe(p, next, &q->held, link) {
-		if (fb && matches(p, fb))
+		if (scanned_out(p, active))
 			continue;
 		list_move_tail(&p->link, done);
 		q->count--;
@@ -590,7 +614,7 @@ static void collect(struct hwc_queue *q, struct list_head *done, u32 idx,
 	if (!target)
 		return;
 	list_for_each_entry_safe(p, next, &q->pending, link) {
-		if (fb && matches(p, fb)) {
+		if (scanned_out(p, active)) {
 			list_move_tail(&p->link, &q->held);
 		} else {
 			list_move_tail(&p->link, done);
@@ -606,8 +630,6 @@ static void hwc_tail(struct drm_atomic_commit *commit)
 	struct mtk_hwc *hwc = hwc_device(commit->dev);
 	struct drm_crtc_state *cs = drm_atomic_get_new_crtc_state(commit, hwc->primary);
 	struct drm_crtc_commit *flip = commit->crtcs[0].commit;
-	struct drm_plane_state *ps;
-	struct drm_plane *plane;
 	LIST_HEAD(done);
 	int i;
 
@@ -620,13 +642,14 @@ static void hwc_tail(struct drm_atomic_commit *commit)
 		guard(mutex)(&hwc->lock);
 		collect(&hwc->queue[PRESENT], &done, point_index(props, C_PRESENT), NULL);
 		collect(&hwc->queue[SF_PRESENT], &done, point_index(props, C_SF_PRESENT), NULL);
-		if (!cs->active) {
-			for (i = 0; i < MAX_LAYERS; ++i)
-				collect(&hwc->queue[i], &done, 0, NULL);
-		} else {
-			for_each_new_plane_in_state(commit, plane, ps, i)
-				collect(&hwc->queue[i], &done,
-					point_index(hwc->state->plane(ps), P_NEXT), ps->fb);
+		/* A buffer can outlive its original plane. Revisit even disabled
+		 * queues until the final reader drops it on a completed flip.
+		 */
+		for (i = 0; i < commit->dev->mode_config.num_total_plane; ++i) {
+			struct drm_plane_state *ps = commit->planes[i].new_state;
+			u32 idx = cs->active && ps ? point_index(hwc->state->plane(ps), P_NEXT) : 0;
+
+			collect(&hwc->queue[i], &done, idx, cs->active ? commit : NULL);
 		}
 	}
 	hwc->tail(commit);

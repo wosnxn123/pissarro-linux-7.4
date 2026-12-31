@@ -3,11 +3,13 @@
 
 #include <linux/compat.h>
 #include <linux/err.h>
+#include <linux/minmax.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
 
 #include <drm/drm_fourcc.h>
+#include <drm/drm_plane.h>
 #include <uapi/drm/mediatek_drm.h>
 
 #include "mtk_hwc.h"
@@ -53,10 +55,44 @@ static int hwc_direct_cpp(const struct drm_mtk_layer_config *layer)
 	}
 }
 
-static int hwc_primary_layers(struct drm_mtk_layering_info *info, u32 index)
+/* OVL0 exposes primary, two overlays and a cursor. Keep the same worst-case
+ * bandwidth as a single 32-bit client target. For non-overlapping rectangles
+ * Rely's peak HRT weight is the largest cpp, not their sum. All coordinates
+ * have already been checked against the K16 bounds.
+ */
+#define HWC_DIRECT_PLANES 3
+
+static int hwc_direct_peak(struct drm_device *dev, const struct drm_mtk_layer_config *layers,
+			   int count)
+{
+	int peak = 0;
+
+	for (int i = 0; i < count; i++) {
+		const struct drm_mtk_layer_config *a = &layers[i];
+		struct drm_plane *plane = drm_plane_from_index(dev, i);
+		int cpp = hwc_direct_cpp(a);
+
+		if (!cpp || !plane || plane->type == DRM_PLANE_TYPE_CURSOR ||
+		    !drm_plane_has_format(plane, a->src_fmt, DRM_FORMAT_MOD_LINEAR))
+			return 0;
+		for (int j = 0; j < i; j++) {
+			const struct drm_mtk_layer_config *b = &layers[j];
+
+			if (a->dst_offset_x < b->dst_offset_x + b->dst_width &&
+			    b->dst_offset_x < a->dst_offset_x + a->dst_width &&
+			    a->dst_offset_y < b->dst_offset_y + b->dst_height &&
+			    b->dst_offset_y < a->dst_offset_y + a->dst_height)
+				return 0;
+		}
+		peak = max(peak, cpp);
+	}
+	return peak;
+}
+
+static int hwc_primary_layers(struct drm_device *dev, struct drm_mtk_layering_info *info, u32 index)
 {
 	struct drm_mtk_layer_config __user *input = info->input_config[0];
-	struct drm_mtk_layer_config *layers;
+	struct drm_mtk_layer_config local[HWC_DIRECT_PLANES], *layers = local;
 	int head = info->gles_head[0], tail = info->gles_tail[0];
 	int count = info->layer_num[0];
 	int i, cpp, ret;
@@ -84,12 +120,13 @@ static int hwc_primary_layers(struct drm_mtk_layering_info *info, u32 index)
 			return -EINVAL;
 	}
 
-	layers = memdup_array_user(input, count, sizeof(*layers));
-	if (IS_ERR(layers))
-		return PTR_ERR(layers);
-
-	/* Never split a pre-existing GLES group or promote it to direct. */
-	cpp = count == 1 && head == -1 ? hwc_direct_cpp(layers) : 0;
+	if (count > HWC_DIRECT_PLANES) {
+		layers = memdup_array_user(input, count, sizeof(*layers));
+		if (IS_ERR(layers))
+			return PTR_ERR(layers);
+	} else if (copy_from_user(local, input, count * sizeof(*layers))) {
+		return -EFAULT;
+	}
 	for (i = 0; i < count; i++) {
 		struct drm_mtk_layer_config *layer = &layers[i];
 
@@ -103,16 +140,25 @@ static int hwc_primary_layers(struct drm_mtk_layering_info *info, u32 index)
 			goto out;
 
 		ret = -EOPNOTSUPP;
-		if (layer->secure || (!cpp && (layer->layer_caps & MTK_LAYERING_OVL_ONLY)))
+		if (layer->secure)
 			goto out;
 		/* MDP hints force client composition; don't grant hardware caps. */
 		if (layer->layer_caps & ~(MTK_LAYERING_OVL_ONLY | MTK_NO_FBDC |
 					  MTK_MDP_RSZ_LAYER | MTK_MDP_ROT_LAYER |
 					  MTK_MDP_HDR_LAYER))
 			goto out;
+	}
 
-		/* One plane, shared by the whole GLES range for a client target. */
-		layer->ovl_id = 0;
+	/* Never split a pre-existing GLES group or promote it to direct. */
+	cpp = head == -1 && count <= HWC_DIRECT_PLANES ? hwc_direct_peak(dev, layers, count) : 0;
+	for (i = 0; i < count; i++) {
+		struct drm_mtk_layer_config *layer = &layers[i];
+
+		if (!cpp && (layer->layer_caps & MTK_LAYERING_OVL_ONLY)) {
+			ret = -EOPNOTSUPP;
+			goto out;
+		}
+		layer->ovl_id = cpp ? i : 0;
 		layer->ext_sel_layer = -1;
 		layer->clip = 0;
 		layer->layer_caps &= MTK_LAYERING_OVL_ONLY | MTK_NO_FBDC;
@@ -131,7 +177,8 @@ static int hwc_primary_layers(struct drm_mtk_layering_info *info, u32 index)
 	info->hrt_idx = index;
 	ret = 0;
 out:
-	kfree(layers);
+	if (layers != local)
+		kfree(layers);
 	return ret;
 }
 
@@ -150,14 +197,14 @@ struct hwc_layering_info32 {
 	compat_uptr_t mml_cfg[3];
 };
 
-int mtk_hwc_layers(void *data, u32 index)
+int mtk_hwc_layers(struct drm_device *dev, void *data, u32 index)
 {
 	struct hwc_layering_info32 *arg = data;
 	struct drm_mtk_layering_info info = {};
 	int i, ret;
 
 	if (!in_compat_syscall())
-		return hwc_primary_layers(data, index);
+		return hwc_primary_layers(dev, data, index);
 
 	for (i = 0; i < 3; i++) {
 		if (arg->mml_cfg[i])
@@ -172,7 +219,7 @@ int mtk_hwc_layers(void *data, u32 index)
 	info.res_idx = arg->res_idx;
 	info.hrt_weight = arg->hrt_weight;
 	info.hrt_idx = arg->hrt_idx;
-	ret = hwc_primary_layers(&info, index);
+	ret = hwc_primary_layers(dev, &info, index);
 	if (ret)
 		return ret;
 

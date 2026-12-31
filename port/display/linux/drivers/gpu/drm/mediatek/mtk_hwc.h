@@ -24,7 +24,7 @@ struct mtk_hwc_access {
 	struct mtk_hwc_props *(*plane)(struct drm_plane_state *state);
 };
 
-int mtk_hwc_layers(void *data, u32 index);
+int mtk_hwc_layers(struct drm_device *dev, void *data, u32 index);
 int mtk_hwc_attach(struct drm_device *dev, const struct mtk_hwc_access *access, bool k16);
 int mtk_hwc_check(struct drm_device *dev, struct drm_atomic_commit *commit);
 void mtk_hwc_drop(struct drm_device *dev, struct drm_file *file);

@@ -12,6 +12,15 @@ Subject: [TEST] vkms: exercise the MT6877 DRM ioctls on a single-output virtual 
  
  #define DEFAULT_DEVICE_NAME "vkms"
  
+@@ -23,7 +24,7 @@
+ #define XRES_MAX  8192
+ #define YRES_MAX  8192
+ 
+-#define NUM_OVERLAY_PLANES 8
++#define NUM_OVERLAY_PLANES 2
+ 
+ #define VKMS_LUT_SIZE 256
+ 
 @@ -147,8 +148,11 @@
   *		     struct vkms_plane_state must ensure that this pointer is valid
   * @conversion_matrix: matrix used for yuv formats to convert to rgb
@@ -97,7 +106,7 @@ Subject: [TEST] vkms: exercise the MT6877 DRM ioctls on a single-output virtual 
  
 -	vkms_config_register_debugfs(vkms_device);
 +#if IS_ENABLED(CONFIG_DRM_MEDIATEK_PISSARRO_HWC)
-+	if (!strcmp(dev_name, DEFAULT_DEVICE_NAME) && !enable_writeback && !enable_cursor && !enable_overlay) {
++	if (!strcmp(dev_name, DEFAULT_DEVICE_NAME) && enable_writeback && enable_cursor && enable_overlay) {
 +		ret = mtk_hwc_attach(&vkms_device->drm, &vkms_hwc_access, false);
 +		if (ret)
 +			goto out_devres;
@@ -158,3 +167,13 @@ Subject: [TEST] vkms: exercise the MT6877 DRM ioctls on a single-output virtual 
  	.update_plane		= drm_atomic_helper_update_plane,
  	.disable_plane		= drm_atomic_helper_disable_plane,
  	.atomic_create_state = vkms_plane_create_state,
+@@ -131,7 +136,8 @@
+ 	memcpy(&frame_info->src, &new_state->src, sizeof(struct drm_rect));
+ 	memcpy(&frame_info->dst, &new_state->dst, sizeof(struct drm_rect));
+ 	frame_info->fb = fb;
+-	memcpy(&frame_info->map, &shadow_plane_state->data, sizeof(frame_info->map));
++	/* packed_pixels_offset() adds fb->offsets[] to the BO base itself. */
++	memcpy(&frame_info->map, &shadow_plane_state->map, sizeof(frame_info->map));
+ 	drm_framebuffer_get(frame_info->fb);
+ 	frame_info->rotation = new_state->rotation;
+ 

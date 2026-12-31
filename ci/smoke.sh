@@ -184,6 +184,7 @@ EOF
     done
     grep -F 'PASS: LK framebuffer ownership and MTK ARM_V7S translations' "$log"
     for bits in 32 64; do
+        grep -F "$bits-bit: three HWC planes, VKMS pixel readback and shared buffer retirement passed" "$log"
         grep -F "$bits-bit IncFS: deferred read, mapped range, signed reopen and signature rejection passed" "$log"
         grep -F "$bits-bit AOA: events, bulk traffic, teardown and USB audio frames passed" "$log"
     done

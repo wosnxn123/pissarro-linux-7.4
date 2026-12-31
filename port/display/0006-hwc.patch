@@ -71,7 +71,15 @@ Subject: [PATCH] drm/mediatek: bridge the primary MT6877 HWC ABI to atomic KMS
  
  	return &state->base;
  }
-@@ -212,7 +216,8 @@
+@@ -126,6 +130,7 @@
+ 	modifier = fb->modifier;
+ 
+ 	if (modifier == DRM_FORMAT_MOD_LINEAR) {
++		addr += fb->offsets[0];
+ 		/*
+ 		 * Using dma_addr_t variable to calculate with multiplier of different types,
+ 		 * for example: addr += (new_state->src.x1 >> 16) * fb->format->cpp[0];
+@@ -212,7 +217,8 @@
  	mtk_crtc_async_update(new_state->crtc, plane, state);
  }
  
