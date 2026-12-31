@@ -94,6 +94,7 @@ check_board() {
         exit 1
     fi
     expect s / compatible 'xiaomi,pissarro mediatek,mt6877 mediatek,MT6877'
+    expect s / model 'Xiaomi Redmi Note 11 Pro (pissarro)'
     infra=$(fdtget -t i "$tree" /syscon@10001000 phandle)
     expect i /syscon@10001000 '#reset-cells' 1
     local pwm=/pwm@10048000

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from ram import copy_identity
 from stock_ota import EARLY_EXT4, LOGICAL, MIB, RESCUE_UUID, UFS_SECTOR, prepare
 
 
@@ -26,6 +27,7 @@ class StockBoot:
         self.verified = set()
         self.missing = {"/" + name if name != "mi_ext" else "/mnt/vendor/mi_ext" for name in LOGICAL}
         self.managers = {"servicemanager", "hwservicemanager", "vndservicemanager"}
+        self.exec_pending = {"/vendor/bin/chipinfo", "/system/bin/fsverity_init --load-verified-keys"}
         self.contexts = {"binder", "hwbinder", "vndbinder"}
         self.early = set(EARLY_EXT4.values())
         self.overlays = {"/product/app", "/product/lib64", "/system/framework", "/system/lib64"}
@@ -79,6 +81,11 @@ class StockBoot:
             match = re.search(r"init: starting service '([^']+)'", line)
             if match:
                 self.managers.discard(match[1])
+            result = re.search(r"init: Service 'exec \d+ \(([^)]+)\)' \(pid \d+\) exited with status (\d+)", line)
+            if result and result[1] in self.exec_pending:
+                if result[2] != "0":
+                    raise RuntimeError(f"Stock boot helper failed: {line}")
+                self.exec_pending.remove(result[1])
             # A start request precedes exec(), arguments and SELinux checks.
             # Only successful registrations in the Binder driver count.
             event = re.search(r"binder_context_manager: context=(binder|hwbinder|vndbinder) registered=([01])", line)
@@ -105,7 +112,8 @@ class StockBoot:
             if self.userdata_probe and "Calling: /system/bin/vdc cryptfs mountFstab /dev/block/by-name/userdata /data" in line:
                 self.mount_fstab = True
         return (self.coldboot and self.cgroups and not self.managers and not self.contexts and
-                not self.early and not self.overlays and self.swap and self.rescue and self.mount_fstab)
+                not self.exec_pending and not self.early and not self.overlays and
+                self.swap and self.rescue and self.mount_fstab)
 
 
 def boot(root, uri=None):
@@ -137,6 +145,7 @@ def boot(root, uri=None):
         subprocess.run(["qemu-system-aarch64", "-machine", f"virt,gic-version=3,dumpdtb={dtb}",
                         "-cpu", os.environ["QEMU_CPU"], "-smp", "8", "-m", "2048", "-display", "none", "-nic", "none"],
                        check=True, timeout=15)
+        copy_identity(dtb)
         # Android walks from each SCSI disk to its first platform parent.
         # On virt that is the PCI host bridge, not the UFS PCI function.
         nodes = subprocess.check_output(["fdtget", "-l", dtb, "/"], text=True).splitlines()
@@ -189,7 +198,8 @@ def boot(root, uri=None):
                     if stock.accept(line) and started:
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
                               "second-stage init, ueventd coldboot, three registered Binder context managers, "
-                              "Xiaomi overlays, five vendor ext4 mounts, ZRAM swap, rescue and the late-fs "
+                              "chipinfo and fsverity_init exited 0, Xiaomi overlays, five vendor ext4 mounts, "
+                              "ZRAM swap, rescue and the late-fs "
                               "vdc mountFstab request for LU2 #74 (no Keymaster or /data unlock).")
                         return
                 else:

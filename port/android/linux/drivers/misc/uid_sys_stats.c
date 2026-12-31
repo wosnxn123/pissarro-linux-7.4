@@ -4,6 +4,7 @@
  * Copyright (C) 2014 - 2015 Google, Inc.
  */
 
+#include <linux/cpufreq_times.h>
 #include <linux/cred.h>
 #include <linux/fs.h>
 #include <linux/hashtable.h>
@@ -259,6 +260,9 @@ static ssize_t remove_range(struct file *file, const char __user *buf,
 		}
 	}
 	rcu_read_unlock();
+#ifdef CONFIG_CPU_FREQ_TIMES
+	cpufreq_times_remove_uids(ns, first, last);
+#endif
 	/* User namespace mappings need not be contiguous or ordered. */
 	hash_for_each_safe(uid_table, bucket, tmp, entry, node) {
 		uid = from_kuid(ns, entry->uid);

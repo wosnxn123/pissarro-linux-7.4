@@ -35,11 +35,20 @@ def check_layouts(stock, tables):
     print("All DT overlays match Xiaomi firmware reservations and SSMR feature sizes")
 
 
+def copy_identity(dtb):
+    # Only the board identity, not any controller, memory map or LK tags.
+    for prop in ("compatible", "model"):
+        value = subprocess.check_output(["fdtget", "-t", "bx", "work/pissarro-k16-lk-stock.dtb",
+                                         "/", prop], text=True)
+        subprocess.run(["fdtput", "-t", "bx", dtb, "/", prop, *value.split()], check=True)
+
+
 def prepare_vm():
     dtb = Path("work/ram.dtb")
     subprocess.run(["qemu-system-aarch64", "-machine", f"virt,gic-version=3,dumpdtb={dtb}",
                     "-cpu", os.environ["QEMU_CPU"], "-smp", "2", "-m", "4096", "-display", "none", "-nic", "none"],
                    check=True)
+    copy_identity(dtb)
     # No SoC devices or executable firmware. The base tree requests dynamic
     # allocations only. Do not transfer a phone's physical addresses to virt.
     for (node, prop), value in layout("work/pissarro-k16-lk-stock.dtb").items():

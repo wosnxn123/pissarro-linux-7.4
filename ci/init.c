@@ -694,6 +694,8 @@ int main(void)
 	check_usb();
 	check_cgroups();
 	check_program("/schedtune");
+	load_module("/cpufreq-dt.ko", "");
+	check_program("/freqtimes");
 	check_program("/uidstats");
 	check_program("/blkio");
 	if (access("/selinux/enforce", F_OK))

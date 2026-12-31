@@ -29,7 +29,7 @@ wrap_lk work/ram-out/arch/arm64/boot/Image work/ram-only-parts work/ram-aligned
 # Use the shared wire layout and independent Rely AP frequency/voltage data.
 aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static -Iwork/include -Iwork/linux/drivers/cpufreq \
     ci/cpufreq.c -o work/cpufreq
-for program in init storage schedtune network uidstats blkio ram md1; do
+for program in init storage schedtune network uidstats freqtimes blkio ram md1; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
 cat > work/md1.list <<EOF
@@ -100,6 +100,8 @@ file /other.sig work/other.sig 400 0 0
 file /schedtune work/schedtune 755 0 0
 file /cpufreq work/cpufreq 755 0 0
 file /uidstats work/uidstats 755 0 0
+file /freqtimes work/freqtimes 755 0 0
+file /cpufreq-dt.ko work/out/drivers/cpufreq/cpufreq-dt.ko 600 0 0
 file /blkio work/blkio 755 0 0
 file /ram work/ram 755 0 0
 file /network work/network 755 0 0
@@ -145,12 +147,16 @@ if grep -E 'Kernel panic|WARNING: |BUG: |Oops:|failed to (allocate memory for no
 for variant in face truncated overflow oversized; do
     cp work/ram.dtb work/ram-variant.dtb
     args='-- invalid'
+    # Leave the phone's model in place: neither a string nor a partial
+    # compatible match should identify another board as Pissarro MT6877.
+    compatible=linux,dummy-virt
     case $variant in
-        face) cells=(2d_fr-size 0 20100000); args='cma=16M -- face' ;;
-        truncated) cells=(wfd-size 4000000) ;;
+        face) cells=(2d_fr-size 0 20100000); args='cma=16M -- face'; compatible=mediatek,mt6877 ;;
+        truncated) cells=(wfd-size 4000000); compatible=xiaomi,pissarro ;;
         overflow) cells=(svp-region-based-size ffffffff ffffffff) ;;
         oversized) cells=(2d_fr-size 0 35000000) ;;
     esac
+    fdtput -t s work/ram-variant.dtb / compatible "$compatible"
     fdtput -t x work/ram-variant.dtb /memory-ssmr-features "${cells[@]}"
     log="work/logs/ram-$variant.log"
     timeout 40 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 4096 -smp 2 \
@@ -167,6 +173,36 @@ truncate -s 256M work/template.raw
 mkfs.f2fs -g android -O extra_attr,project_quota,casefold -C utf8 -q -f work/template.raw
 qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu "$QEMU_CPU" -m 1536 -smp 2 \
     -display none -nic none
+# Exercise real cpufreq-dt transitions on two independent clock muxes.
+# Only the guest uses PL061 pins 0 and 1. Neither these clocks nor the
+# cpufreq-dt module are part of a Xiaomi DT or Android ramdisk.
+vm=work/smoke.dtb
+pl061=$(fdtget -l "$vm" / | grep -E '^(gpio|pl061)@9030000$')
+gpio=$(fdtget -t i "$vm" "/$pl061" phandle)
+for cpu in 0 1; do
+    low=$((400000000 + cpu * 200000000))
+    high=$((2 * low))
+    mux=/cpu-mux-$cpu
+    opp=/opp-table-$cpu
+    base=$((60000 + cpu * 4))
+    for rate in "$low" "$high"; do
+        clk=/rate-$rate
+        fdtput -p -t s "$vm" "$clk" compatible fixed-clock
+        fdtput -t i "$vm" "$clk" '#clock-cells' 0
+        fdtput -t i "$vm" "$clk" clock-frequency "$rate"
+        fdtput -t i "$vm" "$clk" phandle "$((base + (rate == high)))"
+        fdtput -p -t i "$vm" "$opp/opp-$rate" opp-hz 0 "$rate"
+    done
+    fdtput -t s "$vm" "$opp" compatible operating-points-v2
+    fdtput -t i "$vm" "$opp" phandle "$((base + 2))"
+    fdtput -p -t s "$vm" "$mux" compatible gpio-mux-clock
+    fdtput -t i "$vm" "$mux" '#clock-cells' 0
+    fdtput -t i "$vm" "$mux" phandle "$((base + 3))"
+    fdtput -t i "$vm" "$mux" clocks "$base" "$((base + 1))"
+    fdtput -t i "$vm" "$mux" select-gpios "$gpio" "$cpu" 0
+    fdtput -t i "$vm" "/cpus/cpu@$cpu" clocks "$((base + 3))"
+    fdtput -t i "$vm" "/cpus/cpu@$cpu" operating-points-v2 "$((base + 2))"
+done
 # Only the guest gets synthetic fixed framebuffer addresses. Include a
 # differently owned mblock and a reusable region that must never be mapped.
 fdtput -p -t i work/smoke.dtb /reserved-memory '#address-cells' 2
@@ -247,6 +283,7 @@ EOF
     grep -F 'F2FS /data: CE lock, DE isolation, provisioning reload, casefold, project quota and OTA checkpoint passed' "$log"
     grep -F 'MT6360 TEMP_JC, SC8551A and LN8000 charger samples passed' "$log"
     grep -F 'MT6877 B25G: 48 operating points, CCI maps and firmware request bounds passed' "$log"
+    grep -F 'CPU time: two policies, transitions, thread, real UID change, reset and exit passed' "$log"
     grep -F 'MT6360 VBUS, XMUSB350/I350 types, D+/D- routing and unplug precedence passed' "$log"
     grep -F 'MT6359P LK restart markers, recovery alarm mask and TOPRGU boot stages passed' "$log"
     for context in binder hwbinder vndbinder; do

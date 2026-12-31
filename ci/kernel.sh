@@ -15,6 +15,7 @@ cat port/android.config port/mt6877/mt6877.config port/touch/touch.config port/d
 # bridge and UFS must probe before /init, just like the phone's MMIO UFS.
 # Only virt has a PCI host node; neither driver matches MT6877's controller.
 printf '%s\n' CONFIG_USB_DUMMY_HCD=m CONFIG_DRM_VKMS=m CONFIG_SND_ALOOP=m \
+    CONFIG_GPIO_PL061=y CONFIG_CPUFREQ_DT=m \
     CONFIG_PCI=y CONFIG_PCI_HOST_GENERIC=y CONFIG_SCSI_UFSHCD_PCI=y >> work/requested.config
 make_kernel KCONFIG_ALLCONFIG="$PWD/work/requested.config" alldefconfig
 cp "$out/.config" work/logs/kernel.config
@@ -24,13 +25,14 @@ sort "$out/.config" > work/config-actual
 comm -23 work/config-wanted work/config-actual | tee work/logs/config-delta
 missing=0
 for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK_DEV_INITRD \
-    ARCH_MEDIATEK MT6877_BOOTINFO MT6877_MD1_HANDOFF COMMON_CLK_MT6877 COMMON_CLK_MT6877_IMP_IIC_WRAP PINCTRL_MT6877 MTK_PMIC_WRAP \
+    ARCH_MEDIATEK MT6877_BOOTINFO SOC_BUS MT6877_MD1_HANDOFF COMMON_CLK_MT6877 COMMON_CLK_MT6877_IMP_IIC_WRAP PINCTRL_MT6877 MTK_PMIC_WRAP \
     OF_KOBJ OF_RESERVED_MEM CMA DMA_CMA DMABUF_HEAPS_CMA MT6877_ZMC PSTORE_RAM PSTORE_PMSG PSTORE_CONSOLE \
     REGULATOR_MT6359 KEYBOARD_MTK_PMIC KEYBOARD_MT6779 MEDIATEK_WATCHDOG I2C_MT65XX \
     RTC_DRV_MT6397 RTC_DRV_PL031 RTC_HCTOSYS RTC_INTF_DEV \
     THERMAL_OF GENERIC_ADC_THERMAL MEDIATEK_MT6577_AUXADC \
     MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
-    CPU_FREQ_STAT CPU_FREQ_DEFAULT_GOV_SCHEDUTIL CPU_FREQ_THERMAL ARM_MT6877_CPUFREQ \
+    CPU_FREQ_STAT CPU_FREQ_TIMES CPU_FREQ_DEFAULT_GOV_SCHEDUTIL CPU_FREQ_GOV_USERSPACE CPU_FREQ_THERMAL ARM_MT6877_CPUFREQ \
+    CPUFREQ_DT_PLATDEV GPIO_PL061 \
     MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 PISSARRO_XMUSB350 TOUCHSCREEN_GOODIX_GT9896 \
     PISSARRO_CHARGER_THERMAL MEDIATEK_MT6360_ADC \
     SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD PCI PCI_ECAM \
@@ -69,6 +71,7 @@ grep -qx 'CONFIG_CMA_SIZE_MBYTES=0' "$out/.config"
 grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
 grep -qx 'CONFIG_DRM_VKMS=m' "$out/.config"
 grep -qx 'CONFIG_SND_ALOOP=m' "$out/.config"
+grep -qx 'CONFIG_CPUFREQ_DT=m' "$out/.config"
 grep -qx 'CONFIG_DRM_GEM_SHMEM_HELPER=m' "$out/.config"
 grep -qx '# CONFIG_DEVTMPFS is not set' "$out/.config"
 # The RAM-only probe exposes status, not a console or a mass-storage transport.
@@ -95,7 +98,8 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/soc/mediatek/mt6877-bootinfo.o drivers/soc/mediatek/mt6877-md1.o \
     drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_{lvts,pmic}.o \
     drivers/iio/adc/mt6360-adc.o drivers/thermal/mediatek/pissarro_charger.o \
-    drivers/cpufreq/mt6877-cpufreq.o drivers/thermal/cpufreq_cooling.o \
+    drivers/cpufreq/{mt6877-cpufreq,cpufreq,cpufreq_stats,cpufreq_times,cpufreq-dt}.o \
+    kernel/user.o kernel/sched/build_utility.o fs/proc/base.o drivers/thermal/cpufreq_cooling.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
     drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \
@@ -124,6 +128,7 @@ cp dist/kernel.config "$out/.config"
 exclude=(SCSI BLK_DEV_SD SCSI_UFSHCD PHY_MTK_UFS MMC MTD BLK_DEV_NVME ATA USB_STORAGE
          RPMB TEE MICROTRUST_TEE_SUPPORT MT6877_FINGERPRINT MT6877_MD1_HANDOFF
          MT6877_CONNECTIVITY ARM_MT6877_CPUFREQ HW_RANDOM_MTK
+         CPU_FREQ_TIMES CPUFREQ_DT CPUFREQ_DT_PLATDEV GPIO_PL061
          MALI_BIFROST DRM SOUND MEDIA_SUPPORT TOUCHSCREEN_GOODIX_GT9896 INPUT_AW8697_HAPTIC_K16
          NFC_PN553_DEVICES MT6877_IRTX ANDROID_BINDER_IPC_RUST RUST
          MD EXT4_FS F2FS_FS EROFS_FS OVERLAY_FS INCREMENTAL_FS

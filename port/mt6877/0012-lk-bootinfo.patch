@@ -1,12 +1,13 @@
 --- a/drivers/soc/mediatek/Kconfig
 +++ b/drivers/soc/mediatek/Kconfig
-@@ -5,6 +5,14 @@
+@@ -5,6 +5,15 @@
  menu "MediaTek SoC drivers"
  	depends on ARCH_MEDIATEK || COMPILE_TEST
  
 +config MT6877_BOOTINFO
 +	bool "MediaTek Android LK boot metadata and userspace markers"
 +	depends on OF && PROC_FS && SYSFS
++	select SOC_BUS
 +	help
 +	  Expose the little-endian LK boot tag through the vendor BOOT class
 +	  and record userspace boot milestones written by Android to

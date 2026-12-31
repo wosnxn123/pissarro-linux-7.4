@@ -14,6 +14,16 @@
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); reboot(RB_POWER_OFF); _exit(1); } } while (0)
 #define PSTORE "/sys/fs/pstore/"
 
+static void check_soc_attr(const char *path, const char *expected)
+{
+	FILE *f = fopen(path, "r");
+	char value[80];
+
+	CHECK(f && fgets(value, sizeof(value), f) && !strcmp(value, expected));
+	CHECK(fgetc(f) == EOF && feof(f));
+	fclose(f);
+}
+
 static void check_cma(unsigned int expected_mib, int default_pool)
 {
 	FILE *meminfo = fopen("/proc/meminfo", "r");
@@ -55,6 +65,7 @@ int main(int argc, char **argv)
 	CHECK(mount("proc", "/proc", "proc", 0, NULL) == 0);
 	CHECK(mount("sysfs", "/sys", "sysfs", 0, NULL) == 0);
 	if (argc == 2) {
+		CHECK(access("/sys/devices/soc0", F_OK) < 0 && errno == ENOENT);
 		if (!strcmp(argv[1], "face")) {
 			/* 513 + 128 rounded up to 16 MiB, plus explicit cma=16M. */
 			check_cma(656 + 16, 1);
@@ -68,6 +79,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	CHECK(argc == 1);
+	check_soc_attr("/sys/devices/soc0/family", "Mediatek\n");
+	check_soc_attr("/sys/devices/soc0/soc_id", "MT6877\n");
+	check_soc_attr("/sys/devices/soc0/machine", "Xiaomi Redmi Note 11 Pro (pissarro)\n");
+	CHECK(access("/sys/devices/soc1", F_OK) < 0 && errno == ENOENT);
+	puts("Pissarro soc0: Mediatek MT6877, separate handset model");
 	/* The stock 848 MiB window yields only 416 + 64 + 128 MiB. */
 	check_cma(608, 0);
 	CHECK(mount("pstore", PSTORE, "pstore", 0, NULL) == 0);

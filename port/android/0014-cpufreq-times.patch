@@ -1,0 +1,207 @@
+--- a/drivers/cpufreq/Kconfig
++++ b/drivers/cpufreq/Kconfig
+@@ -34,6 +34,14 @@
+ 
+ 	  If in doubt, say N.
+ 
++config CPU_FREQ_TIMES
++	bool "Android CPU frequency accounting for Pissarro"
++	depends on UID_SYS_STATS && CPU_FREQ_STAT && ARM_MT6877_CPUFREQ
++	help
++	  Account thread and UID time by CPU policy and OPP and report
++	  active CPU counts for Android's BatteryStats and system_server.
++	  The two MT6877 clusters have 32 frequency slots in total.
++
+ choice
+ 	prompt "Default CPUFreq governor"
+ 	default CPU_FREQ_DEFAULT_GOV_USERSPACE if ARM_SA1110_CPUFREQ
+--- a/drivers/cpufreq/Makefile
++++ b/drivers/cpufreq/Makefile
+@@ -4,6 +4,7 @@
+ 
+ # CPUfreq stats
+ obj-$(CONFIG_CPU_FREQ_STAT)             += cpufreq_stats.o
++obj-$(CONFIG_CPU_FREQ_TIMES)            += cpufreq_times.o
+ 
+ # CPUfreq governors 
+ obj-$(CONFIG_CPU_FREQ_GOV_PERFORMANCE)	+= cpufreq_performance.o
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -40,6 +40,7 @@
+ #include <linux/mm_types_task.h>
+ #include <linux/netdevice_xmit.h>
+ #include <linux/task_io_accounting.h>
++#include <linux/cpufreq_times.h>
+ #include <linux/posix-timers_types.h>
+ #include <linux/restart_block.h>
+ #include <linux/rseq_types.h>
+@@ -845,6 +846,9 @@
+ 	struct uid_io_stats io;
+ 	u64 utime, stime;
+ 	u64 syscfs;
++#ifdef CONFIG_CPU_FREQ_TIMES
++	u64 time_in_state[CPUFREQ_TIME_STATES];
++#endif
+ 	bool exited;
+ };
+ 
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -16,6 +16,7 @@
+ 
+ #include <linux/cpu.h>
+ #include <linux/cpufreq.h>
++#include <linux/cpufreq_times.h>
+ #include <linux/cpu_cooling.h>
+ #include <linux/delay.h>
+ #include <linux/device.h>
+@@ -1564,6 +1565,9 @@
+ 			cpufreq_driver->register_em(policy);
+ 	}
+ 
++#ifdef CONFIG_CPU_FREQ_TIMES
++	cpufreq_stats_attach_times(policy);
++#endif
+ 	ret = cpufreq_init_policy(policy);
+ 	if (ret) {
+ 		pr_err("%s: Failed to initialize policy for cpu: %d (%d)\n",
+--- a/drivers/cpufreq/cpufreq_stats.c
++++ b/drivers/cpufreq/cpufreq_stats.c
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/cpu.h>
+ #include <linux/cpufreq.h>
++#include <linux/cpufreq_times.h>
+ #include <linux/module.h>
+ #include <linux/sched/clock.h>
+ #include <linux/slab.h>
+@@ -21,6 +22,9 @@
+ 	u64 *time_in_state;
+ 	unsigned int *freq_table;
+ 	unsigned int *trans_table;
++#ifdef CONFIG_CPU_FREQ_TIMES
++	struct cpufreq_times *times;
++#endif
+ 
+ 	/* Deferred reset */
+ 	unsigned int reset_pending;
+@@ -195,6 +199,19 @@
+ 	return -1;
+ }
+ 
++#ifdef CONFIG_CPU_FREQ_TIMES
++/* Also refresh the initial index on a lightweight policy re-online. */
++void cpufreq_stats_attach_times(struct cpufreq_policy *policy)
++{
++	struct cpufreq_stats *stats = policy->stats;
++
++	if (!stats)
++		return;
++	stats->times = cpufreq_times_register(policy, stats->freq_table, stats->state_num);
++	cpufreq_times_set(stats->times, freq_table_get_index(stats, policy->cur));
++}
++#endif
++
+ void cpufreq_stats_free_table(struct cpufreq_policy *policy)
+ {
+ 	struct cpufreq_stats *stats = policy->stats;
+@@ -205,6 +222,9 @@
+ 
+ 	pr_debug("%s: Free stats table\n", __func__);
+ 
++#ifdef CONFIG_CPU_FREQ_TIMES
++	cpufreq_times_set(stats->times, -1);
++#endif
+ 	sysfs_remove_group(&policy->kobj, &stats_attr_group);
+ 	kfree(stats->time_in_state);
+ 	kfree(stats);
+@@ -280,6 +300,9 @@
+ 
+ 	old_index = stats->last_index;
+ 	new_index = freq_table_get_index(stats, new_freq);
++#ifdef CONFIG_CPU_FREQ_TIMES
++	cpufreq_times_set(stats->times, new_index);
++#endif
+ 
+ 	/* We can't do stats->time_in_state[-1]= .. */
+ 	if (unlikely(old_index == -1 || new_index == -1 || old_index == new_index))
+--- a/kernel/user.c
++++ b/kernel/user.c
+@@ -11,6 +11,7 @@
+ 
+ #include <linux/init.h>
+ #include <linux/sched.h>
++#include <linux/cpufreq_times.h>
+ #include <linux/slab.h>
+ #include <linux/bitops.h>
+ #include <linux/key.h>
+@@ -235,6 +236,9 @@
+ 		spin_unlock_irq(&uidhash_lock);
+ 	}
+ 
++#ifdef CONFIG_CPU_FREQ_TIMES
++	cpufreq_times_add_uid(uid);
++#endif
+ 	return up;
+ }
+ 
+--- a/kernel/sched/cputime.c
++++ b/kernel/sched/cputime.c
+@@ -4,6 +4,7 @@
+  */
+ #include <linux/sched/clock.h>
+ #include <linux/sched/cputime.h>
++#include <linux/cpufreq_times.h>
+ #include <linux/tsacct_kern.h>
+ #include "sched.h"
+ 
+@@ -135,6 +136,9 @@
+ 	/* Add user time to cpustat. */
+ 	task_group_account_field(p, index, cputime);
+ 
++#ifdef CONFIG_CPU_FREQ_TIMES
++	cpufreq_times_account(p, cputime);
++#endif
+ 	/* Account for user time used */
+ 	acct_account_cputime(p);
+ }
+@@ -179,6 +183,9 @@
+ 	/* Add system time to cpustat. */
+ 	task_group_account_field(p, index, cputime);
+ 
++#ifdef CONFIG_CPU_FREQ_TIMES
++	cpufreq_times_account(p, cputime);
++#endif
+ 	/* Account for system time used */
+ 	acct_account_cputime(p);
+ }
+--- a/fs/proc/base.c
++++ b/fs/proc/base.c
+@@ -77,6 +77,7 @@
+ #include <linux/cache.h>
+ #include <linux/cgroup.h>
+ #include <linux/cpuset.h>
++#include <linux/cpufreq_times.h>
+ #include <linux/audit.h>
+ #include <linux/poll.h>
+ #include <linux/nsproxy.h>
+@@ -3339,6 +3340,9 @@
+ #ifdef CONFIG_STACKTRACE
+ 	ONE("stack",      S_IRUSR, proc_pid_stack),
+ #endif
++#ifdef CONFIG_CPU_FREQ_TIMES
++	ONE("time_in_state", 0444, proc_time_in_state_show),
++#endif
+ #ifdef CONFIG_SCHED_INFO
+ 	ONE("schedstat",  S_IRUGO, proc_pid_schedstat),
+ #endif
+@@ -3694,6 +3698,9 @@
+ #ifdef CONFIG_STACKTRACE
+ 	ONE("stack",      S_IRUSR, proc_pid_stack),
+ #endif
++#ifdef CONFIG_CPU_FREQ_TIMES
++	ONE("time_in_state", 0444, proc_time_in_state_show),
++#endif
+ #ifdef CONFIG_SCHED_INFO
+ 	ONE("schedstat", S_IRUGO, proc_pid_schedstat),
+ #endif

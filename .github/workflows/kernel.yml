@@ -79,7 +79,7 @@ jobs:
       - name: Build Android and storage-free RAM diagnostic ARM64 kernels separately
         id: kernel
         run: bash ci/kernel.sh
-      - name: Test LK, M4U, UFS, FBE key reload, OTA checkpoints, signed IncFS, hardware interfaces and the RAM probe
+      - name: Test SoC identity, LK, M4U, dual-policy CPU accounting, UFS, FBE, OTA, signed IncFS and the RAM probe
         run: bash ci/boot.sh
       - name: Check CCCI, MD1, radio, boot v2 and Xiaomi Android through the late-fs userdata handoff on UFS LU2
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('work/ram-only-parts/initramfs.cpio.gz') != '' }}

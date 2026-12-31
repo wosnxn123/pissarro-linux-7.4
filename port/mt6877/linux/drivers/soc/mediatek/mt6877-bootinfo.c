@@ -13,6 +13,7 @@
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/soc/mediatek/pissarro-boot.h>
+#include <linux/sys_soc.h>
 #include <linux/uaccess.h>
 #include <linux/unaligned.h>
 
@@ -42,6 +43,24 @@ bool pissarro_ram_only(void)
 	return ram_only;
 }
 EXPORT_SYMBOL_GPL(pissarro_ram_only);
+
+/* Rely's mtk-socinfo used the SoC DTS model for soc_id. Our root model
+ * names the handset instead; keep it in machine, not in chipinfo's fallback.
+ * The vendor partition supplies the more specific ro.soc.model itself.
+ */
+static int __init pissarro_soc_init(void)
+{
+	static struct soc_device_attribute attrs = {
+		.family = "Mediatek",
+		.soc_id = "MT6877",
+	};
+
+	if (!of_machine_is_compatible("xiaomi,pissarro") ||
+	    !of_machine_is_compatible("mediatek,mt6877"))
+		return 0;
+	return PTR_ERR_OR_ZERO(soc_device_register(&attrs));
+}
+subsys_initcall(pissarro_soc_init);
 
 static u32 boot_mode __ro_after_init;
 static u32 boot_type __ro_after_init;
