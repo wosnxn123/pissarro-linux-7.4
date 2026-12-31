@@ -4,6 +4,7 @@
  * storage controller matches as well as disabling them: an overlay which
  * merely changes status must not be able to start the UFS link.
  */
+#define PISSARRO_RAM_PROBE
 #include "pissarro.dts"
 
 / {
@@ -16,6 +17,8 @@
 &msdc1 { status = "disabled"; /delete-property/ compatible; };
 &{/ufs_mphy@11fa0000} { status = "disabled"; };
 &{/utos} { status = "disabled"; };
+&mcupm { status = "disabled"; };
+&dvfsp { status = "disabled"; };
 
 /* Keep the PMIC, keys, watchdog, thermals and peripheral USB. Do not
  * start the radio, HALs, amplifier path, panel or peripheral firmware.

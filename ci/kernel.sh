@@ -30,6 +30,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     RTC_DRV_MT6397 RTC_DRV_PL031 RTC_HCTOSYS RTC_INTF_DEV \
     THERMAL_OF GENERIC_ADC_THERMAL MEDIATEK_MT6577_AUXADC \
     MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
+    CPU_FREQ_STAT CPU_FREQ_DEFAULT_GOV_SCHEDUTIL CPU_FREQ_THERMAL ARM_MT6877_CPUFREQ \
     MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 PISSARRO_XMUSB350 TOUCHSCREEN_GOODIX_GT9896 \
     PISSARRO_CHARGER_THERMAL MEDIATEK_MT6360_ADC \
     SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD PCI PCI_ECAM \
@@ -91,6 +92,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/soc/mediatek/mt6877-bootinfo.o drivers/soc/mediatek/mt6877-md1.o \
     drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_{lvts,pmic}.o \
     drivers/iio/adc/mt6360-adc.o drivers/thermal/mediatek/pissarro_charger.o \
+    drivers/cpufreq/mt6877-cpufreq.o drivers/thermal/cpufreq_cooling.o \
     drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
     drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
     drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \

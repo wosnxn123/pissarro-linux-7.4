@@ -139,6 +139,22 @@ check_board() {
     expect i "$cpu_zone" thermal-sensors "$(fdtget -t i "$tree" "$lvts" phandle)"
     expect i "$cpu_zone/trips/critical" temperature 117000
     expect i "$cpu_zone/trips/passive" temperature 57000
+    local mcu=/mcupm@c540000 dvfs=/dvfsp@0011bc00 power_id cpufreq_cooling=''
+    power_id=$(fdtget -t i "$tree" "$mcu" phandle)
+    expect s "$mcu" compatible 'mediatek,mt6877-mcupm mediatek,mcupm'
+    expect i "$mcu" '#performance-domain-cells' 1
+    expect i "$mcu" mediatek,dvfsp "$(fdtget -t i "$tree" "$dvfs" phandle)"
+    expect i "$mcu" mediatek,apmixedsys "$(fdtget -t i "$tree" /syscon@1000C000 phandle)"
+    expect i "$mcu" mediatek,mcucfg "$(fdtget -t i "$tree" /mcucfg1@0c530000 phandle)"
+    expect x "$dvfs" reg '0 11bc00 0 1400 0 11bc00 0 1400'
+    expect i "$dvfs" state 1
+    expect i "$dvfs" change_flag 0
+    expect i "$mcu" interrupts '0 24 4 0 25 4 0 26 4 0 27 4 0 28 4 0 29 4 0 30 4 0 31 4'
+    local -a mb_regs mb_names
+    read -ra mb_regs <<< "$(fdtget -t x "$tree" "$mcu" reg)"
+    read -ra mb_names <<< "$(fdtget -t s "$tree" "$mcu" reg-names)"
+    [[ ${mb_regs[*]:4:24} == '0 c55fb00 0 a0 0 c562004 0 4 0 c562018 0 4 0 c562000 0 4 0 c562010 0 4 0 c55fba0 0 a0' ]]
+    [[ ${mb_names[*]:1:6} == 'mbox0_base mbox0_set mbox0_clr mbox0_send mbox0_recv mbox1_base' ]]
     for id in 000 001 002 003 004 005 100 101; do
         cpu=/cpus/cpu@$id
         if [[ $id == 1* ]]; then
@@ -151,6 +167,9 @@ check_board() {
             expect i "$cpu" capacity-dmips-mhz 269
         fi
         expect s "$cpu" enable-method psci
+        expect i "$cpu" performance-domains "$power_id ${id:0:1}"
+        expect i "$cpu" '#cooling-cells' 2
+        cpufreq_cooling+="$(fdtget -t i "$tree" "$cpu" phandle) 0 15 "
         expect i "/cpus/cpu-map/cluster${id:0:1}/core${id:2}" cpu "$(fdtget -t i "$tree" "$cpu" phandle)"
         idle=/cpus/idle-states/cpuoff_$cluster
         expect s "$idle" compatible arm,idle-state
@@ -159,6 +178,8 @@ check_board() {
         cooling+="$(fdtget -t i "$tree" "$cpu/thermal-idle" phandle) 0 80 "
     done
     expect i "$cpu_zone/cooling-maps/map0" cooling-device "${cooling% }"
+    expect i "$cpu_zone/cooling-maps/frequency" cooling-device "${cpufreq_cooling% }"
+    expect i "$cpu_zone/cooling-maps/frequency" trip "$(fdtget -t i "$tree" "$cpu_zone/trips/passive" phandle)"
     local adc sensor zone index channel trip
     adc=$(fdtget -t i "$tree" /auxadc@11001000 phandle)
     expect s /auxadc@11001000 compatible mediatek,mt6877-auxadc
@@ -453,7 +474,12 @@ for source in rely stock; do
     for host in ufshci@11270000 msdc@11230000 msdc@11240000; do
         if fdtget "$tree" "/$host" compatible &>/dev/null; then exit 1; fi
     done
+    expect s /mcupm@c540000 compatible mediatek,mcupm
+    for id in 000 001 002 003 004 005 100 101; do
+        if fdtget "$tree" "/cpus/cpu@$id" performance-domains &>/dev/null; then exit 1; fi
+    done
     for node in ufshci@11270000 msdc@11230000 msdc@11240000 ufs_mphy@11fa0000 utos \
+                mcupm@c540000 dvfsp@0011bc00 \
                 mt6635@18007038 consys@18000000 btif@1100c000 spi5@11019000 mali@13000000 \
                 mt6877-afe-pcm@11210000 sound pwm@10048000 i2c0@11e00000/i2c-bus/touchscreen@5d \
                 i2c3@11cb0000/i2c-bus/nxp@28 i2c7@11d01000/i2c-bus/haptic@5a; do

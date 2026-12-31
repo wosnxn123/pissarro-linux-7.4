@@ -1,0 +1,32 @@
+--- a/drivers/cpufreq/Kconfig.arm
++++ b/drivers/cpufreq/Kconfig.arm
+@@ -129,7 +129,16 @@
+ 	help
+ 	  This adds the CPUFreq driver support for MediaTek SoCs.
+ 
+-config ARM_MEDIATEK_CPUFREQ_HW
++config ARM_MT6877_CPUFREQ
++	bool "MT6877 MCUPM frequency scaling on Xiaomi Pissarro"
++	depends on ARM64 && ARCH_MEDIATEK && OF && CPU_FREQ_THERMAL
++	depends on MT6877_LVTS_THERMAL=y
++	help
++	  Use the MT6877 B25G firmware service and the two stock CPU
++	  performance domains. Requires the LK speed bin and a running
++	  LVTS thermal monitor. No direct regulator or PLL programming.
++
++config ARM_MEDIATEK_CPUFREQ_HW
+ 	tristate "MediaTek CPUFreq HW driver"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+ 	default m if ARCH_MEDIATEK
+--- a/drivers/cpufreq/Makefile
++++ b/drivers/cpufreq/Makefile
+@@ -65,7 +65,8 @@
+ obj-$(CONFIG_ARM_IMX_CPUFREQ_DT)	+= imx-cpufreq-dt.o
+ obj-$(CONFIG_ARM_KIRKWOOD_CPUFREQ)	+= kirkwood-cpufreq.o
+ obj-$(CONFIG_ARM_MEDIATEK_CPUFREQ)	+= mediatek-cpufreq.o
+-obj-$(CONFIG_ARM_MEDIATEK_CPUFREQ_HW)	+= mediatek-cpufreq-hw.o
++obj-$(CONFIG_ARM_MT6877_CPUFREQ)		+= mt6877-cpufreq.o
++obj-$(CONFIG_ARM_MEDIATEK_CPUFREQ_HW)	+= mediatek-cpufreq-hw.o
+ obj-$(CONFIG_MACH_MVEBU_V7)		+= mvebu-cpufreq.o
+ obj-$(CONFIG_ARM_PXA2xx_CPUFREQ)	+= pxa2xx-cpufreq.o
+ obj-$(CONFIG_PXA3xx)			+= pxa3xx-cpufreq.o

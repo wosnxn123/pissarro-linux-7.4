@@ -677,6 +677,7 @@ int main(void)
 	check_rtc();
 	check_zram();
 	check_lvts();
+	check_program("/cpufreq");
 	check_power_temperatures();
 	check_gauge();
 	check_source();

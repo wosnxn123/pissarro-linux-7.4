@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MT6877's CPU DVFS service lives on the MCUPM. The existing 4.14 nodes
+ * also supply the clock registers for readback, not Linux-owned PLLs.
+ */
+&mcupm {
+	compatible = "mediatek,mt6877-mcupm", "mediatek,mcupm";
+	#performance-domain-cells = <1>;
+	mediatek,dvfsp = <&dvfsp>;
+	mediatek,apmixedsys = <&apmixedsys_clk>;
+	mediatek,mcucfg = <&mcucfg1>;
+};
+
+&cpu0 { performance-domains = <&mcupm 0>; #cooling-cells = <2>; };
+&cpu1 { performance-domains = <&mcupm 0>; #cooling-cells = <2>; };
+&cpu2 { performance-domains = <&mcupm 0>; #cooling-cells = <2>; };
+&cpu3 { performance-domains = <&mcupm 0>; #cooling-cells = <2>; };
+&cpu4 { performance-domains = <&mcupm 0>; #cooling-cells = <2>; };
+&cpu5 { performance-domains = <&mcupm 0>; #cooling-cells = <2>; };
+&cpu6 { performance-domains = <&mcupm 1>; #cooling-cells = <2>; };
+&cpu7 { performance-domains = <&mcupm 1>; #cooling-cells = <2>; };
+
+/* The CPU that first comes online names its shared policy's cooler. Keep
+ * idle injection available even if the firmware cannot provide CPUFreq.
+ */
+&{/thermal-zones/mtktscpu/cooling-maps} {
+	frequency {
+		trip = <&cpu_adaptive>;
+		cooling-device = <&cpu0 0 15>, <&cpu1 0 15>, <&cpu2 0 15>, <&cpu3 0 15>,
+				 <&cpu4 0 15>, <&cpu5 0 15>, <&cpu6 0 15>, <&cpu7 0 15>;
+	};
+};

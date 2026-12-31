@@ -45,8 +45,8 @@
 };
 
 /* Compare the two clusters at the same 2 GHz OPP (LL index 0, L index 4)
- * in Rely's MT6877 B25G upower table. Do not program MCUPM's voltage or
- * frequency mailbox: its calibration and initial state are firmware-owned.
+ * in Rely's MT6877 B25G upower table. CPUFreq supplies their distinct
+ * maximum rates to arch_topology once both policies are running.
  */
 &cpu0 { capacity-dmips-mhz = <269>; };
 &cpu1 { capacity-dmips-mhz = <269>; };
@@ -230,6 +230,9 @@
 };
 
 #include "thermal.dtsi"
+#ifndef PISSARRO_RAM_PROBE
+#include "cpufreq.dtsi"
+#endif
 #include "irtx.dtsi"
 #include "graphics.dtsi"
 #include "../audio/audio.dtsi"

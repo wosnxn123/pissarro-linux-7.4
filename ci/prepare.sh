@@ -41,6 +41,18 @@ for component in btif connectivity; do
     find "work/linux/$radio" -type f -exec sed -i 's/\r$//' {} +
 done
 
+# Use only MT6877's B25G tables. The PVT header calls this array MT6833
+# even in the MT6877 directory. Compare it with the separate AP OPP table
+# in the ARM64 guest, not with the disabled DOE overrides in the phone DT.
+opp=work/sources/rely/drivers/misc/mediatek/base/power/cpufreq_v1/src/mach/mt6877
+sed -n '1,12p; /^static unsigned int MT6833_B25GTbl\[/,/^};/p; /^static unsigned char CCI_B25GTbl\[/,/^};/p' \
+    "$opp/mtk_cpufreq_opp_pv_table.h" | sed -e 's/^static unsigned int MT6833_B25GTbl.*/static const unsigned int b25g_pvt[][4] = {/' \
+    -e 's/^static unsigned char CCI_B25GTbl.*/static const unsigned char b25g_cci[][16] = {/' \
+    > work/linux/drivers/cpufreq/mt6877-b25g.h
+mkdir -p work/include
+grep -E '^#define CPU_DVFS_(FREQ|VOLT)[0-9]+_[A-Z0-9]+_B25G[[:space:]]' \
+    "$opp/mtk_cpufreq_opp_table.h" > work/include/mt6877-opp.h
+
 # Keep the chip-specific ADDA register sequences and interconnect definitions,
 # not the 4.14 platform driver, private ALSA headers or ADSP transport.
 audio=sound/soc/mediatek/mt6877

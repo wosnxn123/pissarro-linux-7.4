@@ -23,6 +23,9 @@ cp work/lk work/aligned
 printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
 printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
 
+# Use the shared wire layout and independent Rely AP frequency/voltage data.
+aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static -Iwork/include -Iwork/linux/drivers/cpufreq \
+    ci/cpufreq.c -o work/cpufreq
 for program in init storage schedtune network uidstats blkio ram md1; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
@@ -67,6 +70,7 @@ dir /metadata 755 0 0
 dir /data 755 0 0
 file /storage work/storage 755 0 0
 file /schedtune work/schedtune 755 0 0
+file /cpufreq work/cpufreq 755 0 0
 file /uidstats work/uidstats 755 0 0
 file /blkio work/blkio 755 0 0
 file /ram work/ram 755 0 0
@@ -211,6 +215,7 @@ EOF
     fi
     grep -F 'F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount' "$log"
     grep -F 'MT6360 TEMP_JC, SC8551A and LN8000 charger samples passed' "$log"
+    grep -F 'MT6877 B25G: 48 operating points, CCI maps and firmware request bounds passed' "$log"
     grep -F 'MT6360 VBUS, XMUSB350/I350 types, D+/D- routing and unplug precedence passed' "$log"
     grep -F 'MT6359P LK restart markers, recovery alarm mask and TOPRGU boot stages passed' "$log"
     for context in binder hwbinder vndbinder; do
