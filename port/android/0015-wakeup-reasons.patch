@@ -1,0 +1,195 @@
+--- a/kernel/power/Kconfig
++++ b/kernel/power/Kconfig
+@@ -192,6 +192,13 @@
+ 	Allow user space to create, activate and deactivate wakeup source
+ 	objects with the help of a sysfs-based interface.
+
++config ANDROID_WAKEUP_REASONS
++	bool "Android suspend and wakeup accounting"
++	depends on SUSPEND && SYSFS
++	help
++	  Report the last suspend attempt and wakeup interrupts under
++	  /sys/kernel/wakeup_reasons for Android BatteryStats.
++
+ config PM_WAKELOCKS_LIMIT
+ 	int "Maximum number of user space wakeup sources (0 = no limit)"
+ 	range 0 100000
+--- a/kernel/power/Makefile
++++ b/kernel/power/Makefile
+@@ -18,6 +18,7 @@
+ obj-$(CONFIG_HIBERNATION_SNAPSHOT_DEV) += user.o
+ obj-$(CONFIG_PM_AUTOSLEEP)	+= autosleep.o
+ obj-$(CONFIG_PM_WAKELOCKS)	+= wakelock.o
++obj-$(CONFIG_ANDROID_WAKEUP_REASONS) += wakeup_reason.o
+
+ obj-$(CONFIG_MAGIC_SYSRQ)	+= poweroff.o
+
+--- a/kernel/power/suspend.c
++++ b/kernel/power/suspend.c
+@@ -23,6 +23,7 @@
+ #include <linux/mm.h>
+ #include <linux/slab.h>
+ #include <linux/export.h>
++#include <linux/android_wakeup.h>
+ #include <linux/suspend.h>
+ #include <linux/syscore_ops.h>
+ #include <linux/swait.h>
+@@ -595,6 +596,7 @@
+ 	if (!mutex_trylock(&system_transition_mutex))
+ 		return -EBUSY;
+
++	android_wakeup_begin();
+ 	if (state == PM_SUSPEND_TO_IDLE)
+ 		s2idle_begin();
+
+@@ -626,6 +628,7 @@
+ 	pm_pr_dbg("Finishing wakeup.\n");
+ 	suspend_finish();
+  Unlock:
++	android_wakeup_end(error);
+ 	mutex_unlock(&system_transition_mutex);
+ 	return error;
+ }
+--- a/kernel/irq/pm.c
++++ b/kernel/irq/pm.c
+@@ -8,6 +8,7 @@
+ #include <linux/irq.h>
+ #include <linux/module.h>
+ #include <linux/interrupt.h>
++#include <linux/android_wakeup.h>
+ #include <linux/suspend.h>
+ #include <linux/syscore_ops.h>
+
+@@ -19,6 +20,7 @@
+ 	desc->istate |= IRQS_SUSPENDED | IRQS_PENDING;
+ 	desc->depth++;
+ 	irq_disable(desc);
++	android_wakeup_irq(desc);
+ 	pm_system_irq_wakeup(irq_desc_get_irq(desc));
+ }
+
+--- a/drivers/base/power/main.c
++++ b/drivers/base/power/main.c
+@@ -30,6 +30,7 @@
+ #include <linux/sched/debug.h>
+ #include <linux/sysctl.h>
+ #include <linux/async.h>
++#include <linux/android_wakeup.h>
+ #include <linux/suspend.h>
+ #include <trace/events/power.h>
+ #include <linux/cpufreq.h>
+@@ -511,6 +512,8 @@
+ 	pm_dev_dbg(dev, state, info);
+ 	trace_device_pm_callback_start(dev, info, state.event);
+ 	error = cb(dev);
++	if (error && state.event == PM_EVENT_SUSPEND)
++		android_wakeup_abort("Device suspend failed: ", dev_name(dev));
+ 	trace_device_pm_callback_end(dev, error);
+ 	suspend_report_result(dev, cb, error);
+
+--- a/drivers/base/power/wakeup.c
++++ b/drivers/base/power/wakeup.c
+@@ -11,6 +11,7 @@
+ #include <linux/sched/signal.h>
+ #include <linux/capability.h>
+ #include <linux/export.h>
++#include <linux/android_wakeup.h>
+ #include <linux/suspend.h>
+ #include <linux/seq_file.h>
+ #include <linux/debugfs.h>
+@@ -834,7 +835,7 @@
+ }
+ EXPORT_SYMBOL_GPL(pm_wakeup_dev_event);
+
+-void pm_print_active_wakeup_sources(void)
++static void report_wakeup_sources(bool aborting)
+ {
+ 	struct wakeup_source *ws;
+ 	int srcuidx, active = 0;
+@@ -844,6 +845,8 @@
+ 	list_for_each_entry_rcu_locked(ws, &wakeup_sources, entry) {
+ 		if (ws->active) {
+ 			pm_pr_dbg("active wakeup source: %s\n", ws->name);
++			if (aborting && !active)
++				android_wakeup_abort("Pending Wakeup Sources: ", ws->name);
+ 			active = 1;
+ 		} else if (!active &&
+ 			   (!last_activity_ws ||
+@@ -853,10 +856,18 @@
+ 		}
+ 	}
+
+-	if (!active && last_activity_ws)
++	if (!active && last_activity_ws) {
+ 		pm_pr_dbg("last active wakeup source: %s\n",
+ 			last_activity_ws->name);
++		if (aborting)
++			android_wakeup_abort("Last active Wakeup Source: ", last_activity_ws->name);
++	}
+ 	srcu_read_unlock(&wakeup_srcu, srcuidx);
+ }
++
++void pm_print_active_wakeup_sources(void)
++{
++	report_wakeup_sources(false);
++}
+ EXPORT_SYMBOL_GPL(pm_print_active_wakeup_sources);
+
+@@ -885,7 +896,7 @@
+
+ 	if (ret) {
+ 		pm_pr_dbg("Wakeup pending, aborting suspend\n");
+-		pm_print_active_wakeup_sources();
++		report_wakeup_sources(true);
+ 	}
+
+ 	return ret || atomic_read(&pm_abort_suspend) > 0;
+--- a/drivers/mfd/mt6358-irq.c
++++ b/drivers/mfd/mt6358-irq.c
+@@ -12,6 +12,7 @@
+ #include <linux/mfd/mt6359/core.h>
+ #include <linux/mfd/mt6359/registers.h>
+ #include <linux/mfd/mt6397/core.h>
++#include <linux/android_wakeup.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+@@ -138,7 +139,7 @@
+ };
+
+ static void mt6358_irq_sp_handler(struct mt6397_chip *chip,
+-				  unsigned int top_gp)
++				  unsigned int top_gp, unsigned int cycle)
+ {
+ 	unsigned int irq_status, sta_reg, status;
+ 	unsigned int hwirq, virq;
+@@ -167,8 +168,11 @@
+ 				MTK_PMIC_REG_WIDTH * i + j;
+
+ 			virq = irq_find_mapping(chip->irq_domain, hwirq);
+-			if (virq)
++			if (virq) {
++				if (cycle)
++					android_wakeup_child(cycle, chip->irq, virq);
+ 				handle_nested_irq(virq);
++			}
+
+ 			status &= ~BIT(j);
+ 		} while (status);
+@@ -181,6 +185,7 @@
+ {
+ 	struct mt6397_chip *chip = data;
+ 	struct pmic_irq_data *irqd = chip->irq_data;
++	unsigned int cycle = android_wakeup_claim(irq);
+ 	unsigned int bit, i, top_irq_status = 0;
+ 	int ret;
+
+@@ -196,7 +201,7 @@
+ 	for (i = 0; i < irqd->num_top; i++) {
+ 		bit = BIT(irqd->pmic_ints[i].top_offset);
+ 		if (top_irq_status & bit) {
+-			mt6358_irq_sp_handler(chip, i);
++			mt6358_irq_sp_handler(chip, i, cycle);
+ 			top_irq_status &= ~bit;
+ 			if (!top_irq_status)
+ 				break;

@@ -6,7 +6,7 @@ set -euo pipefail
 # Use the shared wire layout and independent Rely AP frequency/voltage data.
 aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static -Iwork/include -Iwork/linux/drivers/cpufreq \
     ci/cpufreq.c -o work/cpufreq
-for program in init storage schedtune network uidstats freqtimes blkio ram md1; do
+for program in init storage schedtune network uidstats freqtimes blkio ram md1 suspend; do
     aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static "ci/$program.c" -o "work/$program"
 done
 aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static -s -Ici port/mt6877/ram-probe.c -o work/ram-probe

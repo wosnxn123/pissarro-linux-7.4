@@ -36,6 +36,7 @@ file /cpufreq-dt.ko work/out/drivers/cpufreq/cpufreq-dt.ko 600 0 0
 file /sched_energy.ko work/energy/sched_energy.ko 600 0 0
 file /blkio work/blkio 755 0 0
 file /ram work/ram 755 0 0
+file /suspend work/suspend 755 0 0
 file /network work/network 755 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /drm_shmem_helper.ko work/out/drivers/gpu/drm/drm_shmem_helper.ko 600 0 0

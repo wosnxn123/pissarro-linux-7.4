@@ -3,6 +3,15 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]] || exit 1
 
+# 独立无盘来宾：不加载测试模块，不向原版 Android 或手机发送休眠请求。
+log=work/logs/suspend.log
+timeout 45 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 1024 -smp 2 \
+    -display none -monitor none -serial stdio -no-reboot -nic none \
+    -kernel dist/Image-lk.gz -initrd work/ramfs.cpio \
+    -append 'console=ttyAMA0 rdinit=/suspend panic=1 oops=panic' | tee "$log"
+grep -F 'PASS: wakelock abort, PL031 wake IRQ, Android suspend times and reason reset' "$log"
+if grep -E 'Kernel panic|WARNING: |BUG: |Oops:|FAIL:' "$log"; then exit 1; fi
+
 # A drive-less VM with the merged board's dynamic reservation requests.
 # Test the four parameters LK appends, at an address reserved only in virt.
 python3 ci/ram.py
