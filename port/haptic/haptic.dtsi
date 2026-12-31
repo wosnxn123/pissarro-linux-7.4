@@ -51,7 +51,8 @@
 			pinctrl-names = "default";
 			pinctrl-0 = <&haptic_pins>;
 			reset-gpios = <&pio 139 GPIO_ACTIVE_LOW>;
-			interrupts-extended = <&pio 117 IRQ_TYPE_EDGE_FALLING>;
+			/* MT6877：振动马达的 GPIO117 接在 EINT60。 */
+			interrupts-extended = <&pio 60 IRQ_TYPE_EDGE_FALLING>;
 		};
 	};
 };

@@ -173,7 +173,8 @@
 		xmusb: detector@35 {
 			compatible = "xiaomi,pissarro-xmusb350";
 			reg = <0x35>;
-			interrupts-extended = <&pio 118 IRQ_TYPE_EDGE_FALLING>;
+			/* MT6877：GPIO118 对应 EINT61，EINT118 是另一条内部中断。 */
+			interrupts-extended = <&pio 61 IRQ_TYPE_EDGE_FALLING>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&xmusb_pins>;
 			power-supplies = <&pissarro_chg>;

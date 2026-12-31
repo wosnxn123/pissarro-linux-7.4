@@ -21,7 +21,7 @@ expect x /pinctrl/haptic-pins/pins-irq pinmux 7500
 expect x /pinctrl/haptic-pins/pins-irq bias-pull-up ''
 expect x /pinctrl/haptic-pins/pins-reset pinmux 8b00
 expect i "$hap_node" reset-gpios "$pio 139 1"
-expect i "$hap_node" interrupts-extended "$pio 117 2"
+expect i "$hap_node" interrupts-extended "$pio 60 2"
 # The vendor driver drives physical levels; the descriptor driver uses active-low.
 expect s "$hap_stock" compatible awinic,awinic_haptic
 expect x "$hap_stock" reg 5a

@@ -23,6 +23,21 @@ compile_tree() {
     fi
 }
 
+# GPIO 编号和中断域编号不是同一套。分别核对原版与移植后的引脚表，
+# 再由 board.sh 对照 LK 合并后的 GPIO、pinmux 和 interrupts-extended。
+for src in "$vendor" work/linux; do
+    pins="$src/drivers/pinctrl/mediatek/pinctrl-mtk-mt6877.h"
+    for pair in 117:60 118:61 220:122; do
+        gpio=${pair%:*}
+        eint=${pair#*:}
+        if ! grep -A1 -E "^[[:space:]]*$gpio, \"GPIO$gpio\"," "$pins" |
+                grep -E "MTK_EINT_FUNCTION\\(0,[[:space:]]*$eint\\),"; then
+            echo "::error::$src: GPIO$gpio must route to EINT$eint"
+            exit 1
+        fi
+    done
+done
+
 compile_tree "$dts/mediatek/pissarro.dts" dist/pissarro.dtbo
 compile_tree port/mt6877/pissarro.dts dist/pissarro-base.dtb
 compile_tree port/mt6877/ram-probe.dts work/ram-probe-base.dtb

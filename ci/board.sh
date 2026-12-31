@@ -20,7 +20,7 @@ check_usb_path() {
     expect i "$legacy" xmusb350_rst_gpio "$pio 158 0"
     expect s "$xm" compatible xiaomi,pissarro-xmusb350
     expect x "$xm" reg "$(fdtget -t x "$tree" "$legacy" reg)"
-    expect i "$xm" interrupts-extended "$pio 118 2"
+    expect i "$xm" interrupts-extended "$pio 61 2"
     expect x "$xm" wakeup-source ''
     expect i "$xm" power-supplies "$(fdtget -t i "$tree" "$chg" phandle)"
     expect i "$xm" pinctrl-0 "$(fdtget -t i "$tree" /pinctrl/xmusb-pins phandle)"
