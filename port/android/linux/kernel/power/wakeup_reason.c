@@ -49,6 +49,16 @@ void android_wakeup_begin(void)
 	capturing = true;
 }
 
+/* 内层 pm_wakeup_pending() 可以只取消一次空闲尝试。只有真正再次
+ * 进入 s2idle 才撤销临时原因；保留与本次进入并发到达的中断。
+ */
+void android_wakeup_idle_enter(void)
+{
+	guard(raw_spinlock_irqsave)(&capture_lock);
+	if (capturing)
+		pending.abort[0] = '\0';
+}
+
 static int compare_irq(const void *a, const void *b)
 {
 	const struct android_wake_irq *x = a, *y = b;
@@ -107,7 +117,7 @@ static bool record_irq(struct irq_desc *desc)
 void android_wakeup_irq(struct irq_desc *desc)
 {
 	guard(raw_spinlock_irqsave)(&capture_lock);
-	if (capturing && !pending.abort[0])
+	if (capturing)
 		record_irq(desc);
 }
 

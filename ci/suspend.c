@@ -106,7 +106,7 @@ static void attempt(int blocked)
 	long long active = duration(&p, ' ');
 	long long asleep = duration(&p, '\n');
 	/* virt 未必有能停止单调时钟的深 idle 状态，不把 WFI 时间冒充深睡。 */
-	if (*p || active <= 0 || active > awake || active + asleep > elapsed ||
+	if (*p || active <= 0 || active > awake || asleep > elapsed - awake ||
 	    (!blocked && active + asleep < BILLION) || (blocked && asleep))
 		fail("suspend timing bounds");
 }
@@ -117,6 +117,13 @@ int main(void)
 	setbuf(stdout, NULL);
 	if (getpid() != 1 || mount("sysfs", "/sys", "sysfs", 0, NULL))
 		fail("VM sysfs");
+	/* 无盘来宾没有 ueventd。向固件加载器明确报告缺失，避免它持有
+	 * usermodehelper 读锁直到超时，导致 freeze_processes 无法继续。
+	 */
+	const char *loading = "/sys/class/firmware/regulatory.db/loading";
+	for (int i = 0; i < 500 && access(loading, F_OK); i++)
+		usleep(10000);
+	put(loading, "-1", 0);
 	get(RTC "name", buf, sizeof(buf));
 	if (strncmp(buf, "rtc-pl031 ", strlen("rtc-pl031 ")))
 		fail("not the virtual RTC");
