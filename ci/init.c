@@ -83,32 +83,50 @@ static void check_radios(void)
 static void check_source(void)
 {
 	static const enum pissarro_source attached[] = {
-		PISSARRO_UNCLASSIFIED, PISSARRO_UNCLASSIFIED, PISSARRO_SDP, PISSARRO_NONSTANDARD,
-		PISSARRO_DCP, PISSARRO_CDP, PISSARRO_UNCLASSIFIED, PISSARRO_UNCLASSIFIED,
+		PISSARRO_UNCLASSIFIED, PISSARRO_DCP, PISSARRO_FLOAT, PISSARRO_SDP,
+		PISSARRO_CDP, PISSARRO_DCP, PISSARRO_DCP, PISSARRO_DCP,
+		PISSARRO_DCP, PISSARRO_DCP, PISSARRO_DCP, PISSARRO_DCP,
+		PISSARRO_PD, PISSARRO_PD_DATA, PISSARRO_UNCLASSIFIED, PISSARRO_UNCLASSIFIED,
+		PISSARRO_DCP, PISSARRO_UNCLASSIFIED,
 	};
+	unsigned char id[] = {0x58, 0x4d, 0x33, 0x35}, i350[] = {0x49, 0x33, 0x35, 0x30};
+	unsigned char test_mode[] = {0, 0x9f, 0x07, 0x30};
+	const char *model = pissarro_detector(id, 4), *alt = pissarro_detector(i350, 4);
 
-	for (unsigned int i = 0; i < 8; i++) {
-		unsigned int status = (i << 4) | 0x8f;
-
-		enum pissarro_source source = pissarro_source_type(1, status);
-		int connect = pissarro_data_cable(source);
-
-		if (source != attached[i] || pissarro_source_type(0, status) != PISSARRO_NONE ||
-		    connect != (i == 2 || i == 3 || i == 5))
-			fail("MT6360 stale or misclassified power source");
-		/* Exercise both old session polarities, plus ID, BVALID and UART. */
-		for (unsigned int old = 0; old < 0x10000; old++) {
-			unsigned int value = mt6877_dtm1_session(old | 0xa5a50000, connect);
-			unsigned int detached = mt6877_dtm1_session(value, pissarro_data_cable(
-								pissarro_source_type(0, status)));
-
-			if ((value & 0x3434) != (connect ? 0x3424U : 0x3410U) ||
-			    (value & ~0x3434U) != ((old | 0xa5a50000) & ~0x3434U) ||
-			    detached != ((old & ~0x3434U) | 0xa5a53410))
-				fail("MT6877 USB2 session transition");
-		}
+	if (!model || strcmp(model, "XMUSB350") || !alt || strcmp(alt, "I350") ||
+	    pissarro_detector(test_mode, 4) || pissarro_detector(id, 3) || pissarro_detector(id, -EIO))
+		fail("Xiaomi USB detector ID and short reads");
+	for (unsigned int i = 0; i < 256; i++) {
+		unsigned char frame[] = {i, 0};
+		enum pissarro_source source = pissarro_source_type(1, 1, frame, 2);
+		enum pissarro_source expected = i < sizeof(attached) / sizeof(*attached) ?
+			attached[i] : PISSARRO_UNCLASSIFIED;
+		if (source != expected || pissarro_data_cable(source) != (i == 3 || i == 4 || i == 13) ||
+		    pissarro_source_type(1, 0, frame, 2) != PISSARRO_NONE ||
+		    pissarro_source_type(0, 1, frame, 2) != PISSARRO_UNCLASSIFIED ||
+		    pissarro_source_type(1, -EIO, frame, 2) != PISSARRO_UNCLASSIFIED ||
+		    pissarro_source_type(-EIO, 1, frame, 2) != PISSARRO_UNCLASSIFIED ||
+		    pissarro_source_type(1, 1, frame, 1) != PISSARRO_UNCLASSIFIED ||
+		    pissarro_source_type(1, 1, frame, -ENXIO) != PISSARRO_UNCLASSIFIED)
+			fail("XMUSB350 type, read failure or unplug precedence");
+		frame[1] = 1;
+		if (pissarro_source_type(1, 1, frame, 2) != PISSARRO_UNCLASSIFIED)
+			fail("XMUSB350 error status");
 	}
-	puts("MT6360 BC1.2, USB2 session bits and unplug precedence passed");
+	/* Check both polarities and every low-bit combination including ID,
+	 * BVALID and UART; the analog switch must leave other controls alone.
+	 */
+	for (unsigned int old = 0; old < 0x10000; old++) {
+		unsigned int reg = old | 0xa5a50000;
+		unsigned int on = mt6877_dtm1_session(reg, 1);
+		unsigned int off = mt6877_dtm1_session(on, 0);
+		unsigned int soc = mt6877_acr6_route(reg, 1);
+		if (on != ((reg & ~0x3434U) | 0x3424U) || off != ((reg & ~0x3434U) | 0x3410U) ||
+		    mt6877_dtm1_session(reg, 0) != off || mt6877_dtm1_session(off, 1) != on ||
+		    soc != (reg & ~0x800000U) || mt6877_acr6_route(soc, 0) != reg)
+			fail("MT6877 USB2 DTM1 and BC11 switch transition");
+	}
+	puts("MT6360 VBUS, XMUSB350/I350 types, D+/D- routing and unplug precedence passed");
 }
 
 static void check_gauge(void)

@@ -49,13 +49,15 @@ def boot(label, expected, *, kernel="dist/Image-lk.gz", host=False, disk=False):
     print(f"RAM probe {label}: {expected}")
 
 
-boot("wrong-tree", "refused: not the RAM probe tree")
-# Only the isolation properties are copied, not the real controller addresses.
-put("/", "xiaomi,ram-probe")
+# fdtput packs the dump before the first boot. A raw QEMU 8.2 dump is
+# padded to 1 MiB; reloading it with -dtb allocates 2*(size+10000), larger
+# than arm64's 2 MiB FDT limit. Copy only status, never phone MMIO.
 ufs = "/ufshci@11270000"
 for node in (ufs, "/msdc@11230000", "/msdc@11240000"):
     status = subprocess.check_output(["fdtget", "-t", "s", profile, node, "status"], text=True).strip()
     put(node, "status", status)
+boot("wrong-tree", "refused: not the RAM probe tree")
+put("/", "xiaomi,ram-probe")
 boot("drive", "refused: block device present", disk=True)
 for label, kernel in (("lk", "dist/Image-lk.gz"), ("aligned", "work/aligned")):
     boot(label, "PASS: ACM-only RAM probe, PID 1, two live heartbeats and no echo", kernel=kernel, host=True)

@@ -59,7 +59,7 @@ jobs:
           key: ${{ steps.sources.outputs.cache-primary-key }}
       - name: Prepare pinned Linux, Rely and MT6877 sources
         run: bash ci/prepare.sh
-      - name: Verify Rely and Xiaomi OS1.0.24.0.TKTCNXM overlays on all four LK tables
+      - name: Verify Rely and Xiaomi OS1.0.24.0.TKTCNXM overlays on four Android tables and the RAM probe
         run: bash ci/board.sh
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: compiler-cache

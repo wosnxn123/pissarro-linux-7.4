@@ -37,6 +37,27 @@ curl -fsSL --retry 3 --retry-max-time 120 --max-filesize 12020 --range 39202616-
     -o work/stock.dtbo.xz "$PISSARRO_OTA"
 python3 ci/dt_table.py
 
+check_usb_path() {
+    local bus=/i2c9@11d03000 usb=/mtu3_0@11201000 pio chg=/i2c5@11d00000/i2c-bus/pmic@34/charger
+    local xm=$bus/i2c-bus/detector@35 legacy=$bus/xmusb350@35
+    pio=$(fdtget -t i "$tree" /pinctrl phandle)
+    expect s "$bus" status okay
+    expect s "$legacy" compatible xmusb350
+    expect i "$legacy" xmusb350_irq_gpio "$pio 118 0"
+    expect i "$legacy" xmusb350_rst_gpio "$pio 158 0"
+    expect s "$xm" compatible xiaomi,pissarro-xmusb350
+    expect x "$xm" reg "$(fdtget -t x "$tree" "$legacy" reg)"
+    expect i "$xm" interrupts-extended "$pio 118 2"
+    expect x "$xm" wakeup-source ''
+    expect i "$xm" power-supplies "$(fdtget -t i "$tree" "$chg" phandle)"
+    expect i "$xm" pinctrl-0 "$(fdtget -t i "$tree" /pinctrl/xmusb-pins phandle)"
+    expect x /pinctrl/xmusb-pins/pins-irq pinmux 7600
+    expect x /pinctrl/xmusb-pins/pins-reset pinmux 9e00
+    expect x /pinctrl/xmusb-pins/pins-reset output-low ''
+    expect x /pinctrl/i2c9-pins/pins-bus pinmux '9301 9401'
+    expect i "$usb" extcon "$(fdtget -t i "$tree" "$xm" phandle)"
+}
+
 check_board() {
     local board=$1 tree=$2 rail infra
     expect() {
@@ -176,11 +197,11 @@ THERMISTORS
         }'
     expect s /mtu3_0@11201000 dr_mode peripheral
     expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
-    local u2=/t-phy@11e40000/usb-phy@0 chg=/i2c5@11d00000/i2c-bus/pmic@34/charger
+    local u2=/t-phy@11e40000/usb-phy@0
     expect x "$u2" reg '0 700'
     expect x "$u2" mediatek,external-vbus ''
     expect i /mtu3_0@11201000 phys "$(fdtget -t i "$tree" "$u2" phandle) 3"
-    expect i /mtu3_0@11201000 extcon "$(fdtget -t i "$tree" "$chg" phandle)"
+    check_usb_path
     expect s /mtu3_0@11201000 maximum-speed high-speed
     expect s /mtu3_0@11201000 interrupt-names device
     expect i /mtu3_0@11201000 interrupts '0 128 4'
@@ -427,6 +448,7 @@ for source in rely stock; do
     expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
     expect s /mtu3_0@11201000 dr_mode peripheral
     expect s /i2c5@11d00000/i2c-bus/pmic@34/charger status okay
+    check_usb_path
     if fdtget "$tree" /aliases bootdevice &>/dev/null; then exit 1; fi
     for host in ufshci@11270000 msdc@11230000 msdc@11240000; do
         if fdtget "$tree" "/$host" compatible &>/dev/null; then exit 1; fi

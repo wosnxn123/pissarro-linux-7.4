@@ -79,10 +79,24 @@
 	reg-names = "base", "rm", "rb", "bm", "bl", "br", "lm", "rt", "tl", "eint";
 	#address-cells = <0>;
 
-	gauge_pins: gauge-pins {
-		pins {
+	i2c9_pins: i2c9-pins {
+		pins-bus {
 			pinmux = <PINMUX_GPIO147__FUNC_SCL9>, <PINMUX_GPIO148__FUNC_SDA9>;
 			input-enable;
+			bias-pull-up;
+		};
+	};
+	xmusb_pins: xmusb-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO118__FUNC_GPIO118>;
+			input-enable;
+			bias-pull-up;
+		};
+		/* Rely normal operation. Never enter ISP or drive VBUS GPIO156. */
+		pins-reset {
+			pinmux = <PINMUX_GPIO158__FUNC_GPIO158>;
+			bias-disable;
+			output-low;
 		};
 	};
 };
@@ -149,13 +163,22 @@
 	clock-div = <1>;
 	clock-frequency = <400000>;
 	pinctrl-names = "default";
-	pinctrl-0 = <&gauge_pins>;
+	pinctrl-0 = <&i2c9_pins>;
 	status = "okay";
 
 	/* The vendor overlay also enumerates charger/programming interfaces. */
 	i2c-bus {
 		#address-cells = <1>;
 		#size-cells = <0>;
+		xmusb: detector@35 {
+			compatible = "xiaomi,pissarro-xmusb350";
+			reg = <0x35>;
+			interrupts-extended = <&pio 118 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&xmusb_pins>;
+			power-supplies = <&pissarro_chg>;
+			wakeup-source;
+		};
 		pack: fuel-gauge@55 {
 			compatible = "xiaomi,pissarro-gauge";
 			reg = <0x55>;
@@ -197,7 +220,7 @@
 	interrupt-names = "device";
 	phys = <&pissarro_u2 PHY_TYPE_USB2>;
 	vusb33-supply = <&vusb>;
-	extcon = <&pissarro_chg>;
+	extcon = <&xmusb>;
 	/delete-property/ mediatek,syscon-wakeup;
 	/delete-property/ phy-cells;
 	dr_mode = "peripheral";

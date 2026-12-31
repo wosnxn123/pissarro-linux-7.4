@@ -2,6 +2,14 @@
 #ifndef PHY_MT6877_SESSION_H
 #define PHY_MT6877_SESSION_H
 
+/* Rely charger_detect_init/release: COM + 0x18 bit 23 connects D+/D-
+ * to the detector. Disconnect it before starting a USB data session.
+ */
+static inline unsigned int mt6877_acr6_route(unsigned int acr6, int connected)
+{
+	return connected ? acr6 & ~(1U << 23) : acr6 | (1U << 23);
+}
+
 /* Rely drivers/phy/mediatek/phy-mtk-ssusb-reg.h: U2PHYDTM1, COM + 0x6c.
  * Commit the source selects and all three signal levels in one MMIO write.
  * Leave IDDIG, BVALID, UART controls and unrelated test bits untouched.

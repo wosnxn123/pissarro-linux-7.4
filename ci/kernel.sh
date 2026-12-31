@@ -29,7 +29,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     RTC_DRV_MT6397 RTC_DRV_PL031 RTC_HCTOSYS RTC_INTF_DEV \
     THERMAL_OF GENERIC_ADC_THERMAL MEDIATEK_MT6577_AUXADC \
     MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
-    MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 TOUCHSCREEN_GOODIX_GT9896 \
+    MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 PISSARRO_XMUSB350 TOUCHSCREEN_GOODIX_GT9896 \
     PISSARRO_CHARGER_THERMAL MEDIATEK_MT6360_ADC \
     SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD PCI PCI_ECAM \
     EXTCON PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_F_MTP LEDS_CLASS \
@@ -85,7 +85,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
     drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o drivers/watchdog/mtk_wdt.o \
     drivers/ufs/host/ufs-mediatek.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
-    drivers/power/supply/mt6360_charger.o drivers/power/supply/bq27xxx_battery.o \
+    drivers/power/supply/mt6360_charger.o drivers/power/supply/pissarro_xmusb350.o drivers/power/supply/bq27xxx_battery.o \
     drivers/usb/mtu3/ drivers/phy/mediatek/phy-mtk-tphy.o \
     drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \
     drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \

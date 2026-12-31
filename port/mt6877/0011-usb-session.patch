@@ -1,7 +1,7 @@
 Subject: [PATCH] phy: mediatek: gate MT6877 peripheral sessions on PMIC detection
 
 Rely's phy-mtk-mt6877.c selects the external DTM1 session signals.
-Use the MT6360 cable detector rather than a constant session. Never
+Use MT6360 VBUS and XMUSB350 cable detection, not a fixed session. Never
 source VBUS or select host mode. Suspend and detach clear the session;
 recheck the external state before reconnecting on resume.
 
@@ -27,7 +27,7 @@ recheck the external state before reconnecting on resume.
  	bool type_force_mode;
  };
  
-@@ -864,7 +866,36 @@
+@@ -864,7 +866,44 @@
  	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
  }
  
@@ -39,8 +39,16 @@ recheck the external state before reconnecting on resume.
 +static void mt6877_session(struct mtk_phy_instance *instance, bool attached)
 +{
 +	void __iomem *reg = instance->u2_banks.com + U3P_U2PHYDTM1;
++	void __iomem *acr = instance->u2_banks.com + U3P_USBPHYACR6;
 +
-+	writel(mt6877_dtm1_session(readl(reg), attached), reg);
++	if (!attached)
++		writel(mt6877_dtm1_session(readl(reg), false), reg);
++	/* Match the 4.14 clock-settle time and switch before pullup. */
++	usleep_range(250, 300);
++	writel(mt6877_acr6_route(readl(acr), attached), acr);
++	udelay(1);
++	if (attached)
++		writel(mt6877_dtm1_session(readl(reg), true), reg);
 +}
 +
 +static int mtk_phy_connect(struct phy *phy, int port)
@@ -65,7 +73,7 @@ recheck the external state before reconnecting on resume.
  	struct mtk_phy_instance *instance)
  {
  	struct u2phy_banks *u2_banks = &instance->u2_banks;
-@@ -871,7 +902,15 @@
+@@ -871,7 +910,15 @@
  	void __iomem *com = u2_banks->com;
  	u32 index = instance->index;
  
@@ -82,7 +90,7 @@ recheck the external state before reconnecting on resume.
  	mtk_phy_set_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
  
  	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
-@@ -893,7 +932,12 @@
+@@ -893,7 +940,12 @@
  	void __iomem *com = u2_banks->com;
  	u32 index = instance->index;
  
@@ -96,7 +104,7 @@ recheck the external state before reconnecting on resume.
  	mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
  
  	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
-@@ -1132,7 +1176,8 @@
+@@ -1132,7 +1184,8 @@
  	if (instance->type != PHY_TYPE_USB2)
  		return;
  
@@ -106,7 +114,7 @@ recheck the external state before reconnecting on resume.
  	device_property_read_u32(dev, "mediatek,eye-src",
  				 &instance->eye_src);
  	device_property_read_u32(dev, "mediatek,eye-vrt",
-@@ -1514,7 +1559,9 @@
+@@ -1514,7 +1567,9 @@
  	.exit		= mtk_phy_exit,
  	.power_on	= mtk_phy_power_on,
  	.power_off	= mtk_phy_power_off,
@@ -176,26 +184,32 @@ recheck the external state before reconnecting on resume.
  {
  	struct mtu3 *mtu = gadget_to_mtu3(gadget);
  	unsigned long flags;
-@@ -496,7 +508,17 @@
+@@ -496,7 +508,13 @@
  
  	pm_runtime_get_sync(mtu->dev);
  
 -	/* we'd rather not pullup unless the device is active. */
 +	if (mtu->ssusb->vbus_extcon) {
-+		struct phy *phy = mtu->ssusb->phys[0];
-+
 +		is_on = is_on && extcon_get_state(mtu->ssusb->vbus_extcon, EXTCON_USB) > 0;
 +		if (is_on)
-+			phy_notify_connect(phy, 0);
-+		else
-+			phy_notify_disconnect(phy, 0);
++			phy_notify_connect(mtu->ssusb->phys[0], 0);
 +	}
 +
 +	/* we'd rather not pullup unless the device is active. */
  	spin_lock_irqsave(&mtu->lock, flags);
  
  	is_on = !!is_on;
-@@ -526,8 +548,11 @@
+@@ -511,6 +529,9 @@
+ 	}
+ 
+ 	spin_unlock_irqrestore(&mtu->lock, flags);
++	/* Drop D+ before giving the detector back its analog path. */
++	if (!is_on && mtu->ssusb->vbus_extcon)
++		phy_notify_disconnect(mtu->ssusb->phys[0], 0);
+ 	pm_runtime_put(mtu->dev);
+ 
+ 	return 0;
+@@ -526,8 +547,11 @@
  		return -EBUSY;
  	}
  
@@ -209,7 +223,7 @@ recheck the external state before reconnecting on resume.
  
  	spin_lock_irqsave(&mtu->lock, flags);
  
-@@ -707,7 +732,10 @@
+@@ -707,7 +731,10 @@
  
  int mtu3_gadget_setup(struct mtu3 *mtu)
  {
@@ -221,7 +235,7 @@ recheck the external state before reconnecting on resume.
  	mtu->g.max_speed = mtu->max_speed;
  	mtu->g.speed = USB_SPEED_UNKNOWN;
  	mtu->g.sg_supported = 0;
-@@ -718,12 +746,27 @@
+@@ -718,12 +745,27 @@
  
  	mtu3_gadget_init_eps(mtu);
  

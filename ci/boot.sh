@@ -214,6 +214,7 @@ EOF
     fi
     grep -F 'F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount' "$log"
     grep -F 'MT6360 TEMP_JC, SC8551A and LN8000 charger samples passed' "$log"
+    grep -F 'MT6360 VBUS, XMUSB350/I350 types, D+/D- routing and unplug precedence passed' "$log"
     grep -F 'MT6359P LK restart markers, recovery alarm mask and TOPRGU boot stages passed' "$log"
     for context in binder hwbinder vndbinder; do
         grep -F "binder_context_manager: context=$context registered=1" "$log"
