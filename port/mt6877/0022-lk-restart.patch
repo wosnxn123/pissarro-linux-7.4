@@ -1,0 +1,173 @@
+Subject: [PATCH] rtc: watchdog: preserve Pissarro LK reboot requests before PSCI reset
+
+Use the Rely wd_api.c and mt6358-misc.c convention on MT6359P. Handle
+RTC power-up and recovery fields under the RTC lock, never over PMIF
+in atomic context. TOPRGU's separate persistent bit is in NONRST_REG2.
+Only the phone-specific compatibles opt in. Do not touch the BCB.
+
+--- a/drivers/rtc/rtc-mt6397.c
++++ b/drivers/rtc/rtc-mt6397.c
+@@ -10,7 +10,9 @@
+ #include <linux/interrupt.h>
+ #include <linux/mfd/mt6397/core.h>
+ #include <linux/module.h>
+-#include <linux/mutex.h>
++#include <linux/mutex.h>
++#include <linux/reboot.h>
++#include <linux/soc/mediatek/pissarro-restart.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+@@ -317,7 +319,57 @@
+ 	return ret;
+ }
+ 
+-static int mtk_rtc_probe(struct platform_device *pdev)
++/* Only an explicit restart request can write the Pissarro LK mode. Keep
++ * PMIF transactions on the sleepable chain, before device_shutdown().
++ * The RTC resource starts at BBPU (0x588), not the DSN_ID (0x580).
++ */
++struct pissarro_rtc_restart {
++	struct notifier_block nb;
++	struct mt6397_rtc *rtc;
++};
++
++static int pissarro_rtc_reboot(struct notifier_block *nb, unsigned long event, void *cmd)
++{
++	struct mt6397_rtc *rtc = container_of(nb, struct pissarro_rtc_restart, nb)->rtc;
++	struct pissarro_restart reason;
++	unsigned int pdn1 = rtc->addr_base + RTC_PDN2 - 2;
++	unsigned int value;
++	int ret = 0;
++
++	if (event != SYS_RESTART)
++		return NOTIFY_DONE;
++	reason = pissarro_restart_reason(cmd);
++	if (!reason.pdn1_mask)
++		return NOTIFY_DONE;
++
++	mutex_lock(&rtc->lock);
++	if (reason.pdn1_value == PISSARRO_PDN1_RECOVERY) {
++		/* Disarm both wake sources without erasing the calendar,
++		 * spare bytes, gauge state or any partition contents.
++		 */
++		ret = regmap_update_bits(rtc->regmap, rtc->addr_base + RTC_IRQ_EN,
++					 RTC_IRQ_EN_ONESHOT_AL, 0);
++		if (!ret)
++			ret = regmap_update_bits(rtc->regmap, rtc->addr_base + RTC_PDN2,
++						 BIT(15), 0); /* power-on logo */
++	}
++	if (!ret)
++		ret = regmap_update_bits(rtc->regmap, pdn1, reason.pdn1_mask, reason.pdn1_value);
++	if (!ret)
++		ret = mtk_rtc_write_trigger(rtc);
++	if (!ret)
++		ret = regmap_read(rtc->regmap, pdn1, &value);
++	if (!ret && (value & reason.pdn1_mask) != reason.pdn1_value)
++		ret = -EIO;
++	if (!ret && reason.pdn1_value == PISSARRO_PDN1_RECOVERY)
++		ret = regmap_read(rtc->regmap, rtc->addr_base + RTC_IRQ_STA, &value);
++	mutex_unlock(&rtc->lock);
++	if (ret)
++		dev_err(rtc->rtc_dev->dev.parent, "LK restart marker failed: %d\n", ret);
++	return NOTIFY_DONE;
++}
++
++static int mtk_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct resource *res;
+ 	struct mt6397_chip *mt6397_chip = dev_get_drvdata(pdev->dev.parent);
+@@ -380,7 +432,20 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	nvmem_cfg.priv = rtc;
++	if (rtc->data->pissarro) {
++		struct pissarro_rtc_restart *restart;
++
++		restart = devm_kzalloc_obj(&pdev->dev, *restart);
++		if (!restart)
++			return -ENOMEM;
++		restart->rtc = rtc;
++		restart->nb.notifier_call = pissarro_rtc_reboot;
++		ret = devm_register_reboot_notifier(&pdev->dev, &restart->nb);
++		if (ret)
++			return ret;
++	}
++
++	nvmem_cfg.priv = rtc;
+ 
+ 	return devm_rtc_nvmem_register(rtc->rtc_dev, &nvmem_cfg);
+ }
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+@@ -28,7 +28,9 @@
+ #include <linux/moduleparam.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+-#include <linux/reset-controller.h>
++#include <linux/reboot.h>
++#include <linux/reset-controller.h>
++#include <linux/soc/mediatek/pissarro-restart.h>
+ #include <linux/types.h>
+ #include <linux/watchdog.h>
+ #include <linux/interrupt.h>
+@@ -63,7 +65,8 @@
+ #define WDT_SWSYSRST		0x18U
+ #define WDT_SWSYS_RST_KEY	0x88000000
+ 
+-#define WDT_SWSYSRST_EN		0xfc
++#define WDT_NONRST_REG2		0x24
++#define WDT_SWSYSRST_EN		0xfc
+ 
+ #define DRV_NAME		"mtk-wdt"
+ #define DRV_VERSION		"1.0"
+@@ -487,7 +490,29 @@
+ 	.restart	= mtk_wdt_restart,
+ };
+ 
+-static int mtk_wdt_probe(struct platform_device *pdev)
++/* MT6877 uses NONRST_REG2, not the MT6589 WDT_MODE_AUTO_START bit.
++ * Prepare the latch after shutdown, before PSCI (129) and WDT (128).
++ * No PMIC access, and never take reset away from the firmware.
++ */
++static int pissarro_toprgu_restart(struct sys_off_data *data)
++{
++	struct mtk_wdt_dev *wdt = data->cb_data;
++	void __iomem *base = wdt->wdt_base;
++	u32 reg;
++
++	reg = readl(base + WDT_NONRST_REG2);
++	writel(pissarro_nonrst2(reg, data->cmd), base + WDT_NONRST_REG2);
++	reg = readl(base + WDT_MODE);
++	/* On common v2, bit 4 is EXTRA_CNT. Leave the remaining watchdog
++	 * configuration in place for the firmware or the fallback reset.
++	 */
++	reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN | WDT_MODE_AUTO_START);
++	writel(reg | WDT_MODE_EXRST_EN | WDT_MODE_KEY, base + WDT_MODE);
++	readl(base + WDT_MODE);
++	return NOTIFY_DONE;
++}
++
++static int mtk_wdt_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct mtk_wdt_dev *mtk_wdt;
+@@ -552,7 +577,16 @@
+ 			return err;
+ 	}
+ 
+-	mtk_wdt_init(&mtk_wdt->wdt_dev);
++	if (of_machine_is_compatible("xiaomi,pissarro") &&
++	    of_device_is_compatible(dev->of_node, "mediatek,mt6877-wdt")) {
++		err = devm_register_sys_off_handler(dev, SYS_OFF_MODE_RESTART,
++						    SYS_OFF_PRIO_HIGH,
++						    pissarro_toprgu_restart, mtk_wdt);
++		if (err)
++			dev_err(dev, "cannot register LK restart latch: %d\n", err);
++	}
++
++	mtk_wdt_init(&mtk_wdt->wdt_dev);
+ 
+ 	watchdog_stop_on_reboot(&mtk_wdt->wdt_dev);
+ 	err = devm_watchdog_register_device(dev, &mtk_wdt->wdt_dev);

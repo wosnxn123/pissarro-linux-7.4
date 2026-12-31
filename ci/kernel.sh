@@ -80,7 +80,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/char/hw_random/mtk-rng.o net/netfilter/xt_quota2.o net/netfilter/xt_IDLETIMER.o \
     drivers/block/zram/zram_drv.o drivers/md/dm-default-key.o drivers/md/dm-user.o \
     drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
-    drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o \
+    drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o drivers/watchdog/mtk_wdt.o \
     drivers/ufs/host/ufs-mediatek.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
     drivers/power/supply/mt6360_charger.o drivers/power/supply/bq27xxx_battery.o \
     drivers/usb/mtu3/ drivers/phy/mediatek/phy-mtk-tphy.o \

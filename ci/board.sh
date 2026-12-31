@@ -288,6 +288,8 @@ THERMISTORS
     expect i "$keypad" mediatek,keys-per-group 1
     expect i "$keypad" debounce-delay-ms 32
     expect i "$keypad" mediatek,kpd-key-debounce 1024
+    expect s /toprgu@10007000 compatible 'mediatek,mt6877-wdt mediatek,mt6589-wdt mediatek,toprgu'
+    expect x /toprgu@10007000 reg '0 10007000 0 1000'
     expect i /toprgu@10007000 interrupts '0 109 4'
     expect i /toprgu@10007000 timeout-sec 31
     expect i /interrupt-controller '#interrupt-cells' 3

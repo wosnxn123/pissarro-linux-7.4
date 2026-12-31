@@ -22,6 +22,7 @@
 #include "device_node.h"
 #include "../port/audio/linux/sound/soc/mediatek/mt6877/mtkaif.h"
 #include "../port/mt6877/linux/include/linux/soc/mediatek/mt6877-k16.h"
+#include "../port/mt6877/linux/include/linux/soc/mediatek/pissarro-restart.h"
 #include "../port/touch/linux/drivers/input/touchscreen/goodix_gt9896_protocol.h"
 #include "../port/mt6877/linux/drivers/phy/mediatek/phy-mt6877-session.h"
 #include "../port/mt6877/linux/drivers/power/supply/pissarro_bc12.h"
@@ -299,6 +300,40 @@ static void check_pmic_calendar(void)
 	if (pissarro_rtc_encode(words, &tm) != -ERANGE || memcmp(words, spare, sizeof(words)))
 		fail("MT6359P pre-epoch write");
 	puts("MT6359P 1968-based calendar, leap day, rollover and alarm spare fields passed");
+}
+
+static void check_restart_modes(void)
+{
+	/* PDN1 also holds Android, GPIO clock, power-on timer and debug bits.
+	 * NONRST2 contains boot-stage fields and is not the PMIC register.
+	 */
+	static const struct {
+		const char *cmd;
+		unsigned int pdn1_clear, pdn1_set, automatic;
+	} cases[] = {
+		{ NULL, 0, 0, 1 }, { "", 0, 0, 1 }, { "normal", 0, 0, 1 },
+		{ "bootloader", 0x6030, 0x2000, 0 }, { "kpoc", 0x6030, 0x4000, 0 },
+		{ "recovery", 0x60b0, 0x0010, 0 }, { "charger", 0, 0, 0 },
+		{ "bootloader2", 0, 0, 1 }, { "recovery,quiescent", 0, 0, 1 },
+		{ "Recovery", 0, 0, 1 }, { "fastboot", 0, 0, 1 },
+		{ "charger\n", 0, 0, 1 }, { "dm-verity device corrupted", 0, 0, 1 },
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		const char *cmd = cases[i].cmd;
+		struct pissarro_restart reason = pissarro_restart_reason(cmd);
+
+		if (reason.pdn1_mask != cases[i].pdn1_clear || reason.pdn1_value != cases[i].pdn1_set)
+			fail("MT6359P LK restart marker or alarm mask");
+		for (unsigned int bit = 0; bit < 32; bit++) {
+			unsigned int before = (1U << bit) ^ 0xdac52001U;
+			unsigned int expected = cases[i].automatic ? before | 0x2000 : before & ~0x2000U;
+
+			if (pissarro_nonrst2(before, cmd) != expected)
+				fail("MT6877 TOPRGU restart or boot stage");
+		}
+	}
+	puts("MT6359P LK restart markers, recovery alarm mask and TOPRGU boot stages passed");
 }
 
 /* Exercise the Android RTC ABI with the virt machine's PL031, never a phone. */
@@ -625,6 +660,7 @@ int main(void)
 	check_program("/utos64");
 	check_program("/utos32");
 	check_pmic_calendar();
+	check_restart_modes();
 	check_rtc();
 	check_zram();
 	check_lvts();
