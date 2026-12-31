@@ -61,6 +61,33 @@ static void tables(void)
 	assert(mt6877_rate(2, b25g_cci[31][15]) == 520000);
 }
 
+static void energy(void)
+{
+	unsigned long power = 0, freq = 0;
+
+	assert(!mt6877_power_at(2, &power, &freq));
+	for (unsigned int d = 0; d < CPU_DOMAINS; d++) {
+		unsigned long prev = 0;
+
+		freq = 0;
+		for (int i = OPP_COUNT - 1; i >= 0; i--) {
+			assert(mt6877_power_at(d, &power, &freq));
+			assert(freq == ap[d][i][0] && power > prev);
+			if (i == 15)
+				assert(power == (d ? 164114 + 121191 : 18175 + 22101));
+			if (freq == 2000000)
+				assert(power == (d ? 710357 + 214743 : 127065 + 52504));
+			prev = power;
+			assert(mt6877_power_at(d, &power, &freq));
+			assert(freq == ap[d][i][0] && power == prev);
+			freq++;
+		}
+		assert(!mt6877_power_at(d, &power, &freq));
+		assert(power == (d ? 1122210 + 316920 : 127065 + 52504));
+	}
+	puts("B25G energy: both domains, 32 frequency ceilings and per-core microwatts passed");
+}
+
 static void requests(void)
 {
 	unsigned int limit = 0;
@@ -91,6 +118,7 @@ static void requests(void)
 int main(void)
 {
 	tables();
+	energy();
 	requests();
 	puts("MT6877 B25G: 48 operating points, CCI maps and firmware request bounds passed");
 	return 0;

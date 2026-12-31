@@ -48,7 +48,7 @@
  /*
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
-@@ -1719,13 +1719,72 @@
+@@ -1719,13 +1719,79 @@
  	__uclamp_update_util_min_rt_default(p);
  }
  
@@ -84,26 +84,33 @@
 +
 +static void stune_restrict(struct task_struct *p, enum uclamp_id id, struct uclamp_se *req)
 +{
-+	unsigned int lo, hi, boost;
++	unsigned int lo, hi, value = req->value;
 +	struct stune_group *st;
 +
 +	guard(rcu)();
 +	st = task_stune(p);
 +	lo = READ_ONCE(st->value[ST_MIN]);
 +	hi = READ_ONCE(st->value[ST_MAX]);
-+	boost = READ_ONCE(st->value[ST_BOOST]);
-+	if (boost && id == UCLAMP_MIN && p->sched_class == &fair_sched_class) {
-+		/* Rely's proportional boost: add a fraction of the headroom
-+		 * above the estimated utilization. Never change PELT itself.
-+		 */
-+		unsigned long util = max_t(unsigned long, READ_ONCE(p->se.avg.util_avg),
-+				 READ_ONCE(p->se.avg.util_est) & ~UTIL_AVG_UNCHANGED);
++	if (id == UCLAMP_MIN && p->sched_class == &fair_sched_class) {
++		unsigned int boost = READ_ONCE(st->value[ST_BOOST]);
 +
-+		util = min_t(unsigned long, util, SCHED_CAPACITY_SCALE);
-+		lo = max_t(unsigned int, lo, util + (SCHED_CAPACITY_SCALE - util) * boost / 100);
++		/* A proportional hint must not raise the minimum above the
++		 * thread's own maximum. Explicit group limits still apply.
++		 */
++		if (boost) {
++			unsigned int cap = p->uclamp_req[UCLAMP_MAX].value;
++			unsigned long util = max_t(unsigned long, READ_ONCE(p->se.avg.util_avg),
++					 READ_ONCE(p->se.avg.util_est) & ~UTIL_AVG_UNCHANGED);
++
++			util = min_t(unsigned long, util, SCHED_CAPACITY_SCALE);
++			util += (SCHED_CAPACITY_SCALE - util) * boost / 100;
++			lo = max(lo, min_t(unsigned int, cap, util));
++		}
 +	}
 +	/* The regular CPU controller and system limits are applied afterwards. */
-+	uclamp_se_set(req, min(max_t(unsigned int, req->value, lo), hi), false);
++	value = min(max(value, lo), hi);
++	if (value != req->value)
++		uclamp_se_set(req, value, false);
 +}
 +
 +bool schedtune_prefer_idle(struct task_struct *p)
@@ -128,7 +135,7 @@
  
  	/*
  	 * Tasks in autogroups or root task group will be
-@@ -2004,7 +2063,93 @@
+@@ -2004,7 +2070,93 @@
  	css_task_iter_end(&it);
  }
  

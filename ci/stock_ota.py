@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Read only authenticated ranges of the pinned Xiaomi OTA into a disposable virt disk."""
 import bz2
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import lzma
@@ -9,6 +10,7 @@ from pathlib import Path
 from shutil import copyfileobj
 from struct import pack, unpack_from
 import subprocess
+from threading import get_ident
 
 from dt_table import check_digest
 from md1 import check_md1
@@ -36,7 +38,7 @@ EXT4_TYPES = {"metadata": "metadata_file", "rescue": "cache_file", "protect1": "
 
 def fetch(start, length, digest):
     # --output lets curl discard partial data before a transient HTTP retry.
-    tmp = Path(os.environ["OTA_WORK"]) / "range"
+    tmp = Path(os.environ["OTA_WORK"]) / f"range-{get_ident()}"
     subprocess.run(["curl", "-fsSL", "--max-time", "60", "--retry", "3", "--max-filesize",
                     str(length), "--range", f"{start}-{start + length - 1}", "-o", tmp,
                     os.environ["PISSARRO_OTA"]], check=True)
@@ -69,6 +71,13 @@ def chunk(start, length, digest, kind, size):
     if len(data) != size:
         raise ValueError("OTA extent length mismatch")
     return data
+
+
+def materialize(fd, start, spec):
+    # Each manifest extent is disjoint. Never race on the shared file offset.
+    data = chunk(*spec)
+    if os.pwrite(fd, data, start) != len(data):
+        raise OSError("short write to OTA cache")
 
 
 def align(size):
@@ -149,8 +158,8 @@ def prepare(root):
     extent, = tail.dst_extents
     if (extent.start_block, extent.num_blocks) != (7680, 512):
         raise ValueError("unexpected MD1 image extent")
-    check_md1(root, chunk(PAYLOAD + MANIFEST_SIZE + tail.data_offset, tail.data_length,
-                          tail.data_sha256_hash.hex(), tail.type, extent.num_blocks * 4096))
+    md1_tail = chunk(PAYLOAD + MANIFEST_SIZE + tail.data_offset, tail.data_length,
+                     tail.data_sha256_hash.hex(), tail.type, extent.num_blocks * 4096)
     sizes = {p: parts[p].new_partition_info.size for p in LOGICAL + PHYSICAL}
     relative = {}
     total = MIB
@@ -206,6 +215,12 @@ def prepare(root):
         disk.write(os.urandom(2 * UFS_SECTOR))
         disk.seek(gpt["super"])
         disk.write(super_metadata(relative, sizes, total))
+        # Hints are just decimal offsets from a previous successful boot, not
+        # URLs, digests or disk destinations. Only the signed-off manifest can
+        # select a range. Unknown offsets are ignored; misses stay demand-paged.
+        plan = root.parent / "ota-readset"
+        hints = set(plan.read_text().splitlines()[:512]) if plan.exists() else set()
+        prefetch = []
         deferred = []
         for name in PHYSICAL + LOGICAL:
             base = gpt["super"] + relative[name] if name in LOGICAL else gpt[name + "_a"]
@@ -217,21 +232,27 @@ def prepare(root):
                     raise ValueError(f"non-contiguous replacement in {name}")
                 spec = (PAYLOAD + MANIFEST_SIZE + op.data_offset, op.data_length,
                         op.data_sha256_hash.hex(), op.type, extent.num_blocks * 4096)
-                # Materialize radio images only in the temporary authenticated disk.
-                # Leave these chunks out of deferred.json so NBD never fetches them twice.
-                if name in PHYSICAL or (name == "vendor" and extent.start_block // 512 in (348, 350, 351)):
+                if name in PHYSICAL:
                     # The boot partition contains many identical compressed padding blocks.
                     if previous != spec[1:]:
                         data = chunk(*spec)
                         previous = spec[1:]
                     disk.seek(base + position)
                     disk.write(data)
+                elif (name == "vendor" and extent.start_block // 512 in (348, 350, 351)) or str(spec[0]) in hints:
+                    prefetch.append((base + position, spec))
                 else:
                     deferred.append((base + position, spec))
                 position += spec[-1]
             if position != sizes[name]:
                 raise ValueError(f"incomplete OTA partition {name}")
         (root / "deferred.json").write_text(json.dumps(deferred))
+        print(f"OTA: {len(prefetch)} verified-range requests including radio, {len(deferred)} on demand")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            pending = [pool.submit(materialize, disk.fileno(), offset, spec) for offset, spec in prefetch]
+            check_md1(root, md1_tail)
+            for request in pending:
+                request.result()
         check_radio(disk, gpt["super"] + relative["vendor"])
         check_boot_images(root, disk, gpt["boot_a"], parts["boot"])
 

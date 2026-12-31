@@ -2,11 +2,14 @@
 /* CI namespace only. Test the vendor controller independently of CPU cgroups. */
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/sched.h>
+#include <linux/sched/types.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -59,6 +62,29 @@ static void effective(int min, int max)
 	if (lo != min || hi != max)
 		fprintf(stderr, "Expected %d..%d, effective %d..%d\n", min, max, lo, hi);
 	CHECK(lo == min && hi == max);
+}
+
+static void check_thread_cap(void)
+{
+	struct sched_attr attr = {
+		.size = sizeof(attr), .sched_flags = SCHED_FLAG_UTIL_CLAMP_MAX,
+		.sched_util_max = 512,
+	};
+	int status;
+	pid_t child = fork();
+
+	CHECK(child >= 0);
+	if (!child) {
+		/* Same boosted group as the parent, but an independent task cap. */
+		CHECK(syscall(SYS_sched_setattr, 0, &attr, 0) == 0);
+		effective(512, 512);
+		set("/dev/stune/tasks", "0", 0);
+		effective(0, 512);
+		_exit(0);
+	}
+	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+	effective(768, 768);
+	puts("SchedTune: capped worker and background move isolated from boosted parent");
 }
 
 #define FREEZER "/sys/fs/cgroup"
@@ -139,6 +165,7 @@ int main(void)
 	effective(400, 768);
 	set(TUNE "boost", "100", 0);
 	effective(768, 768);
+	check_thread_cap();
 	set(CPU "cpu.uclamp.max", "50", 0);
 	set(CPU "tasks", "0", 0);
 	effective(512, 512);

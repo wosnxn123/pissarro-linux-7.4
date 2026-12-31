@@ -59,6 +59,7 @@ sed -n '1,12p; /^static unsigned int MT6833_B25GTbl\[/,/^};/p; /^static unsigned
 mkdir -p work/include
 grep -E '^#define CPU_DVFS_(FREQ|VOLT)[0-9]+_[A-Z0-9]+_B25G[[:space:]]' \
     "$opp/mtk_cpufreq_opp_table.h" > work/include/mt6877-opp.h
+python3 ci/energy.py >> work/linux/drivers/cpufreq/mt6877-b25g.h
 
 # Keep the chip-specific ADDA register sequences and interconnect definitions,
 # not the 4.14 platform driver, private ALSA headers or ADSP transport.

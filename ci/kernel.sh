@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]] || exit 1
+[[ $1 == android || $1 == ram ]] || exit 1
+ccache --zero-stats
 out="$PWD/work/out"
 mkdir -p "$out"
 make_kernel() {
@@ -32,7 +34,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     THERMAL_OF GENERIC_ADC_THERMAL MEDIATEK_MT6577_AUXADC \
     MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
     CPU_FREQ_STAT CPU_FREQ_TIMES CPU_FREQ_DEFAULT_GOV_SCHEDUTIL CPU_FREQ_GOV_USERSPACE CPU_FREQ_THERMAL ARM_MT6877_CPUFREQ \
-    CPUFREQ_DT_PLATDEV GPIO_PL061 \
+    CPUFREQ_DT_PLATDEV GPIO_PL061 ENERGY_MODEL SCHED_MC SCHED_CLUSTER \
     MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 PISSARRO_XMUSB350 TOUCHSCREEN_GOODIX_GT9896 \
     PISSARRO_CHARGER_THERMAL MEDIATEK_MT6360_ADC \
     SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD PCI PCI_ECAM \
@@ -80,78 +82,88 @@ grep -qx '# CONFIG_MMC is not set' "$out/.config"
 grep -qx 'CONFIG_MALI_PLATFORM_NAME="mt6877"' "$out/.config"
 grep -qx 'CONFIG_MICROTRUST_TEE_VERSION="400"' "$out/.config"
 if grep -qE '^CONFIG_(DRM_PANFROST|MALI_CSF_SUPPORT|MALI_BIFROST_NO_MALI)=' "$out/.config"; then exit 1; fi
-# Compile newly ported drivers before the rest of the tree to surface API drift early.
-echo '::group::Build ported drivers'
-make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
-    drivers/misc/uid_sys_stats.o drivers/soc/mediatek/mt6877-zmc.o kernel/cred.o kernel/exit.o kernel/fork.o fs/sync.o \
-    block/bfq-iosched.o block/bfq-cgroup.o block/bfq-wf2q.o block/elevator.o drivers/block/virtio_blk.o drivers/ufs/core/ufshcd.o \
-    drivers/char/hw_random/mtk-rng.o net/netfilter/xt_quota2.o net/netfilter/xt_IDLETIMER.o \
-    drivers/block/zram/zram_drv.o drivers/md/dm-default-key.o drivers/md/dm-user.o fs/incfs/ \
-    drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
-    drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o drivers/watchdog/mtk_wdt.o \
-    drivers/ufs/host/{ufs-mediatek,ufshcd-pci}.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
-    drivers/usb/gadget/function/f_{accessory,audio_source}.o drivers/usb/gadget/udc/dummy_hcd.o \
-    drivers/power/supply/mt6360_charger.o drivers/power/supply/pissarro_xmusb350.o drivers/power/supply/bq27xxx_battery.o \
-    drivers/usb/mtu3/ drivers/phy/mediatek/phy-mtk-tphy.o \
-    drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \
-    drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \
-    drivers/soc/mediatek/mt6877-bootinfo.o drivers/soc/mediatek/mt6877-md1.o \
-    drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_{lvts,pmic}.o \
-    drivers/iio/adc/mt6360-adc.o drivers/thermal/mediatek/pissarro_charger.o \
-    drivers/cpufreq/{mt6877-cpufreq,cpufreq,cpufreq_stats,cpufreq_times,cpufreq-dt}.o \
-    kernel/user.o kernel/sched/build_utility.o fs/proc/base.o drivers/thermal/cpufreq_cooling.o \
-    drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
-    drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
-    drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \
-    drivers/spi/spi-mt65xx.o drivers/misc/mediatek/teei/400/ drivers/misc/rpmb-core.o drivers/ufs/core/ufs-rpmb.o \
-    drivers/misc/mediatek/btif/ drivers/misc/mediatek/connectivity/ \
-    drivers/gpu/drm/mediatek/ drivers/gpu/drm/vkms/ drivers/gpu/drm/panel/ drivers/gpu/arm/bifrost/
-echo '::endgroup::'
-echo 'Building the complete ARM64 Image.gz'
-make_kernel Image.gz modules
-for symbol in mtk_wcn_wlan_gen4_init mtk_wcn_wmt_wifi_init mtk_wcn_gpsdl_drv_init mtk_wcn_stpbt_drv_init; do
-    grep -E " [Tt] $symbol\$" "$out/System.map"
-done
-make_kernel M="$PWD/ci/scanout" MO="$PWD/work/scanout" modules
-cp "$out/arch/arm64/boot/Image.gz" dist/
-cp "$out/.config" dist/kernel.config
-cp "$out/include/config/kernel.release" dist/
-grep -E '^7\.4(\.0)?-pissarro$' dist/kernel.release
-
-# LK supplies *both* bootargs and the final FDT. Even if it replaces both,
-# a diagnostic kernel must not be able to bring up the phone's storage.
-# Use a separate output tree, release and module ABI. Never reconfigure the
-# kernel used by the Xiaomi ramdisk. Keep PCI for the unbound UFS guest test.
-out="$PWD/work/ram-out"
-mkdir -p "$out"
-cp dist/kernel.config "$out/.config"
-exclude=(SCSI BLK_DEV_SD SCSI_UFSHCD PHY_MTK_UFS MMC MTD BLK_DEV_NVME ATA USB_STORAGE
-         RPMB TEE MICROTRUST_TEE_SUPPORT MT6877_FINGERPRINT MT6877_MD1_HANDOFF
-         MT6877_CONNECTIVITY ARM_MT6877_CPUFREQ HW_RANDOM_MTK
-         CPU_FREQ_TIMES CPUFREQ_DT CPUFREQ_DT_PLATDEV GPIO_PL061
-         MALI_BIFROST DRM SOUND MEDIA_SUPPORT TOUCHSCREEN_GOODIX_GT9896 INPUT_AW8697_HAPTIC_K16
-         NFC_PN553_DEVICES MT6877_IRTX ANDROID_BINDER_IPC_RUST RUST
-         MD EXT4_FS F2FS_FS EROFS_FS OVERLAY_FS INCREMENTAL_FS
-         USB_CONFIGFS_{SERIAL,NCM,RNDIS,MASS_STORAGE,F_MTP,F_ACC,F_FS,F_HID,F_MIDI,F_AUDIO_SRC,F_UAC2})
-opts=()
-for name in "${exclude[@]}"; do opts+=(-d "$name"); done
-work/linux/scripts/config --file "$out/.config" --set-str LOCALVERSION '-pissarro-ram' "${opts[@]}"
-make_kernel olddefconfig
-cp "$out/.config" work/logs/ram-only.config
-for name in "${exclude[@]}" SCSI_UFS_MEDIATEK SCSI_UFSHCD_PCI USB_F_MASS_STORAGE U_SERIAL_CONSOLE; do
-    if grep -E "^CONFIG_$name=(y|m)$" "$out/.config"; then
-        echo "::error::Forbidden driver in RAM-only kernel: $name"
-        exit 1
-    fi
-done
-for name in ARM64_4K_PAGES ARCH_MEDIATEK PINCTRL_MT6877 COMMON_CLK_MT6877 MTK_PMIC_WRAP \
-    MFD_MT6397 REGULATOR_MT6359 MFD_MT6360 REGULATOR_MT6360 I2C_MT65XX CHARGER_MT6360 \
-    MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL PISSARRO_CHARGER_THERMAL MEDIATEK_WATCHDOG \
-    PISSARRO_XMUSB350 PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_ACM USB_F_ACM OF_KOBJ \
-    PCI_HOST_GENERIC VIRTIO_BLK BLK_DEV_INITRD RD_GZIP; do
-    grep -qx "CONFIG_$name=y" "$out/.config" || { echo "::error::Missing RAM-only dependency: $name"; exit 1; }
-done
-grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
-make_kernel Image modules
-grep -E '^7\.4(\.0)?-pissarro-ram$' "$out/include/config/kernel.release"
+if [[ $1 == android ]]; then
+    # Compile newly ported drivers before the rest of the tree to surface API drift early.
+    echo '::group::Build ported drivers'
+    make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
+        drivers/misc/uid_sys_stats.o drivers/soc/mediatek/mt6877-zmc.o kernel/cred.o kernel/exit.o kernel/fork.o fs/sync.o \
+        block/bfq-iosched.o block/bfq-cgroup.o block/bfq-wf2q.o block/elevator.o drivers/block/virtio_blk.o drivers/ufs/core/ufshcd.o \
+        drivers/char/hw_random/mtk-rng.o net/netfilter/xt_quota2.o net/netfilter/xt_IDLETIMER.o \
+        drivers/block/zram/zram_drv.o drivers/md/dm-default-key.o drivers/md/dm-user.o fs/incfs/ \
+        drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
+        drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o drivers/watchdog/mtk_wdt.o \
+        drivers/ufs/host/{ufs-mediatek,ufshcd-pci}.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
+        drivers/usb/gadget/function/f_{accessory,audio_source}.o drivers/usb/gadget/udc/dummy_hcd.o \
+        drivers/power/supply/mt6360_charger.o drivers/power/supply/pissarro_xmusb350.o drivers/power/supply/bq27xxx_battery.o \
+        drivers/usb/mtu3/ drivers/phy/mediatek/phy-mtk-tphy.o \
+        drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \
+        drivers/i2c/busses/i2c-mt65xx.o drivers/soc/mediatek/mtk-pmic-wrap.o drivers/iommu/mtk_iommu.o \
+        drivers/soc/mediatek/mt6877-bootinfo.o drivers/soc/mediatek/mt6877-md1.o \
+        drivers/iio/adc/mt6577_auxadc.o drivers/thermal/thermal-generic-adc.o drivers/thermal/mediatek/mt6877_{lvts,pmic}.o \
+        drivers/iio/adc/mt6360-adc.o drivers/thermal/mediatek/pissarro_charger.o \
+        drivers/cpufreq/{mt6877-cpufreq,cpufreq,cpufreq_stats,cpufreq_times,cpufreq-dt}.o \
+        kernel/user.o kernel/sched/build_utility.o fs/proc/base.o drivers/thermal/cpufreq_cooling.o \
+        drivers/memory/mtk-smi.o drivers/clk/mediatek/ drivers/pinctrl/mediatek/ drivers/pmdomain/mediatek/ \
+        drivers/nfc/pn553.o drivers/input/misc/aw8697_k16.o drivers/pwm/mt6877-irtx.o \
+        drivers/iio/adc/mt6359-auxadc.o sound/soc/mediatek/ sound/soc/codecs/mt6359.o sound/soc/codecs/mt6359-accdet.o \
+        drivers/spi/spi-mt65xx.o drivers/misc/mediatek/teei/400/ drivers/misc/rpmb-core.o drivers/ufs/core/ufs-rpmb.o \
+        drivers/misc/mediatek/btif/ drivers/misc/mediatek/connectivity/ \
+        drivers/gpu/drm/mediatek/ drivers/gpu/drm/vkms/ drivers/gpu/drm/panel/ drivers/gpu/arm/bifrost/
+    echo '::endgroup::'
+    echo 'Building the complete ARM64 Image.gz'
+    make_kernel Image.gz modules
+    for symbol in mtk_wcn_wlan_gen4_init mtk_wcn_wmt_wifi_init mtk_wcn_gpsdl_drv_init mtk_wcn_stpbt_drv_init; do
+        grep -E " [Tt] $symbol\$" "$out/System.map"
+    done
+    for module in scanout energy; do
+        make_kernel M="$PWD/ci/$module" MO="$PWD/work/$module" modules
+    done
+    cp "$out/arch/arm64/boot/Image.gz" dist/
+    cp "$out/.config" dist/kernel.config
+    cp "$out/include/config/kernel.release" dist/
+    grep -E '^7\.4(\.0)?-pissarro$' dist/kernel.release
+    bash ci/pack.sh
+    inputs=(dist work/ram-probe-base.dtb work/md1.cpio work/ramfs.cpio
+            work/out/scripts/gen_init_cpio work/ram-probe work/probe-host work/radio)
+else
+    # LK supplies *both* bootargs and the final FDT. Even if it replaces both,
+    # a diagnostic kernel must not be able to bring up the phone's storage.
+    # Use a separate output tree, release and module ABI. Never reconfigure the
+    # kernel used by the Xiaomi ramdisk. Keep PCI for the unbound UFS guest test.
+    out="$PWD/work/ram-out"
+    mkdir -p "$out"
+    cp work/out/.config "$out/.config"
+    exclude=(SCSI BLK_DEV_SD SCSI_UFSHCD PHY_MTK_UFS MMC MTD BLK_DEV_NVME ATA USB_STORAGE
+             RPMB TEE MICROTRUST_TEE_SUPPORT MT6877_FINGERPRINT MT6877_MD1_HANDOFF
+             MT6877_CONNECTIVITY ARM_MT6877_CPUFREQ HW_RANDOM_MTK
+             ENERGY_MODEL CPU_FREQ_TIMES CPUFREQ_DT CPUFREQ_DT_PLATDEV GPIO_PL061
+             MALI_BIFROST DRM SOUND MEDIA_SUPPORT TOUCHSCREEN_GOODIX_GT9896 INPUT_AW8697_HAPTIC_K16
+             NFC_PN553_DEVICES MT6877_IRTX ANDROID_BINDER_IPC_RUST RUST
+             MD EXT4_FS F2FS_FS EROFS_FS OVERLAY_FS INCREMENTAL_FS
+             USB_CONFIGFS_{SERIAL,NCM,RNDIS,MASS_STORAGE,F_MTP,F_ACC,F_FS,F_HID,F_MIDI,F_AUDIO_SRC,F_UAC2})
+    opts=()
+    for name in "${exclude[@]}"; do opts+=(-d "$name"); done
+    work/linux/scripts/config --file "$out/.config" --set-str LOCALVERSION '-pissarro-ram' "${opts[@]}"
+    make_kernel olddefconfig
+    cp "$out/.config" work/logs/ram-only.config
+    for name in "${exclude[@]}" SCSI_UFS_MEDIATEK SCSI_UFSHCD_PCI USB_F_MASS_STORAGE U_SERIAL_CONSOLE; do
+        if grep -E "^CONFIG_$name=(y|m)$" "$out/.config"; then
+            echo "::error::Forbidden driver in RAM-only kernel: $name"
+            exit 1
+        fi
+    done
+    for name in ARM64_4K_PAGES ARCH_MEDIATEK PINCTRL_MT6877 COMMON_CLK_MT6877 MTK_PMIC_WRAP \
+        MFD_MT6397 REGULATOR_MT6359 MFD_MT6360 REGULATOR_MT6360 I2C_MT65XX CHARGER_MT6360 \
+        MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL PISSARRO_CHARGER_THERMAL MEDIATEK_WATCHDOG \
+        PISSARRO_XMUSB350 PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_ACM USB_F_ACM OF_KOBJ \
+        PCI_HOST_GENERIC VIRTIO_BLK BLK_DEV_INITRD RD_GZIP; do
+        grep -qx "CONFIG_$name=y" "$out/.config" || { echo "::error::Missing RAM-only dependency: $name"; exit 1; }
+    done
+    grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
+    make_kernel Image modules
+    grep -E '^7\.4(\.0)?-pissarro-ram$' "$out/include/config/kernel.release"
+    inputs=()
+fi
 ccache --show-stats
+# Preserve executable bits. No OTA data is fetched before the verification job.
+tar -cf "$1.tar" "${inputs[@]}" work/logs "${out#"$PWD/"}"/{arch/arm64/boot/Image,include/config/kernel.release,drivers/usb/gadget/udc/dummy_hcd.ko}

@@ -5,12 +5,13 @@ import json
 import os
 from pathlib import Path
 
-from stock_ota import chunk
+from stock_ota import materialize
 
 API_VERSION = 2
 root = Path(os.environ["OTA_WORK"])
 operations = {offset: spec for offset, spec in json.loads((root / "deferred.json").read_text())}
 starts = sorted(operations)
+readset = root.parent / "ota-readset"
 
 
 def open(readonly):
@@ -33,10 +34,11 @@ def pread(fd, buf, offset, flags):
         start = starts[i]
         spec = operations.get(start)
         if spec and start + spec[-1] > offset:
-            data = chunk(*spec)
-            if os.pwrite(fd, data, start) != len(data):
-                raise OSError("short write to OTA cache")
+            materialize(fd, start, spec)
             del operations[start]
+            # The Actions cache receives offsets only, never Xiaomi bytes.
+            with readset.open("a") as hints:
+                hints.write(f"{spec[0]}\n")
         i += 1
     if os.preadv(fd, [buf], offset) != len(buf):
         raise OSError("short read from OTA cache")

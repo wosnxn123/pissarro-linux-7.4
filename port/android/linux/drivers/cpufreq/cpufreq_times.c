@@ -22,7 +22,7 @@
  */
 struct cpufreq_times {
 	cpumask_t cpus;
-	unsigned int offset, count;
+	unsigned int offset, count, policy_base;
 	int index;
 };
 
@@ -30,7 +30,7 @@ static DEFINE_MUTEX(domains_lock);
 static struct cpufreq_times domains[NR_CPUS];
 static struct cpufreq_times *cpu_domain[NR_CPUS];
 static unsigned int frequencies[CPUFREQ_TIME_STATES];
-static unsigned int used;
+static unsigned int used, policy_columns;
 
 struct cpufreq_times *cpufreq_times_register(struct cpufreq_policy *policy,
 					    const unsigned int *rates, unsigned int count)
@@ -52,6 +52,11 @@ struct cpufreq_times *cpufreq_times_register(struct cpufreq_policy *policy,
 		if (cpu_domain[cpu])
 			goto incompatible;
 
+	/* Disjoint masks are permanent. Reserve a dense range for the
+	 * concurrency counts, even for a sparse or late-probed policy.
+	 */
+	domain->policy_base = policy_columns;
+	policy_columns += cpumask_weight(mask);
 	domain->offset = used;
 	domain->count = count;
 	domain->index = -1;
@@ -131,8 +136,7 @@ void cpufreq_times_account(struct task_struct *task, u64 delta)
 		if (cpumask_test_cpu(cpu, &domain->cpus))
 			local++;
 	}
-	/* Store the Nth concurrency bucket at the Nth CPU in this policy. */
-	local = cpumask_nth(local, &domain->cpus);
+	local += domain->policy_base;
 	guard(raw_spinlock_irqsave)(&u->lock);
 	u->freq[slot] += delta;
 	u->active[active] += delta;
@@ -272,7 +276,9 @@ static void show_row(struct seq_file *m, enum report report, struct uid_times *u
 					   cpumask_weight(&d->cpus));
 				first = false;
 			} else {
-				for_each_cpu(i, &d->cpus)
+				unsigned int end = d->policy_base + cpumask_weight(&d->cpus);
+
+				for (i = d->policy_base; i < end; i++)
 					seq_put_decimal_ull(m, " ", nsec_to_clock_t(READ_ONCE(u->policy[i])));
 			}
 		}

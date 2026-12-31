@@ -31,6 +31,7 @@ fetch Rely-xcy/android_kernel_xiaomi_pissarro_rely "$rely" rely --wildcards \
     "android_kernel_xiaomi_pissarro_rely-$rely/include/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/sound/soc/mediatek/mt6877/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/base/power/cpufreq_v1/src/mach/mt6877/mtk_cpufreq_opp*table.h" \
+    "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/base/power/include/upower_v2/mtk_unified_power_data_mt6877.h" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/teei/400/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/btif/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/connectivity/*" \

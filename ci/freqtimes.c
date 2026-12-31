@@ -14,6 +14,7 @@
 
 #define REMOVE "/proc/uid_cputime/remove_uid_range"
 #define POLICIES "/sys/devices/system/cpu/cpufreq/policy"
+#define EAS "/proc/sys/kernel/sched_energy_aware"
 #define FIRST 10201U
 #define SECOND 10202U
 
@@ -35,6 +36,17 @@ static void put(const char *path, const char *value)
 
 	if (fd < 0 || write(fd, value, strlen(value)) != (ssize_t)strlen(value) || close(fd))
 		err(1, "%s <- %s", path, value);
+}
+
+static unsigned int get(const char *path)
+{
+	unsigned int value;
+	FILE *f = fopen(path, "r");
+
+	if (!f || fscanf(f, "%u", &value) != 1)
+		errx(1, "cannot read %s", path);
+	fclose(f);
+	return value;
 }
 
 static void select_rate(unsigned int slot)
@@ -74,12 +86,29 @@ static ticks cpu_ns(void)
 	return t.tv_sec * 1000000000ULL + t.tv_nsec;
 }
 
-static void work(void)
+static void work(ticks duration)
 {
 	ticks start = cpu_ns();
 
-	while (cpu_ns() - start < 100000000ULL)
+	while (cpu_ns() - start < duration)
 		;
+}
+
+static void check_energy(void)
+{
+	/* Let the topology update run, then require actual energy estimates
+	 * for this task, not merely the sysctl or the registration messages.
+	 */
+	unsigned int seen = 0;
+
+	for (int i = 0; i < 100 && seen != 3; i++) {
+		work(1000000);
+		usleep(15000);
+		seen = get("/sys/module/sched_energy/parameters/candidates");
+	}
+	if (seen != 3 || get(EAS) != 1)
+		errx(1, "EAS did not evaluate both CPU policies: %#x", seen);
+	puts("EAS: schedutil evaluated both unequal-capacity CPUs for the waking worker");
 }
 
 static void worker(void)
@@ -87,15 +116,15 @@ static void worker(void)
 	/* Only change the real UID: using effective or saved UID must fail. */
 	if (setresuid(FIRST, 0, 0))
 		err(1, "first UID");
-	work();
+	work(100000000);
 	raise(SIGSTOP);
-	work();
+	work(100000000);
 	raise(SIGSTOP);
 	if (setresuid(SECOND, 0, 0))
 		err(1, "second UID");
-	work();
+	work(100000000);
 	raise(SIGSTOP);
-	work();
+	work(100000000);
 	_exit(0);
 }
 
@@ -201,11 +230,17 @@ int main(void)
 
 	if (atexit(cleanup))
 		errx(1, "atexit");
+	check_energy();
 	select_rate(0);
 	select_rate(2);
+	/* A userspace policy must not appear eligible for EAS. */
+	FILE *eas = fopen(EAS, "r");
+	if (!eas || fgetc(eas) != EOF || ferror(eas))
+		errx(1, "EAS still eligible without schedutil");
+	fclose(eas);
 	pin(0, 0);
 	/* A fork must not inherit its parent's charged columns. */
-	work();
+	work(100000000);
 	child = fork();
 	if (child < 0)
 		err(1, "fork");
@@ -244,6 +279,15 @@ int main(void)
 	uid_times(FIRST, first);
 	if (memcmp(first, before, sizeof(first)) || second[0] || second[1] || second[2] || second[3] < 3)
 		errx(1, "stale counters after UID reset or task exit");
+	/* Apply the policy ceiling while the big policy is at its top rate. */
+	put(POLICIES "1/scaling_max_freq", "600000");
+	/* freq_qos schedules the policy refresh on a workqueue. */
+	for (int i = 0; get(POLICIES "1/cpuinfo_cur_freq") != 600000; i++) {
+		if (i == 100)
+			errx(1, "upper policy limit did not clamp the current frequency");
+		usleep(10000);
+	}
+	puts("EAS: userspace governor fallback and big-policy ceiling passed");
 	put(REMOVE, "10201-10202");
 	uid_times(FIRST, NULL);
 	uid_times(SECOND, NULL);

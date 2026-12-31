@@ -46,6 +46,28 @@ static inline unsigned int mt6877_rate(unsigned int domain, unsigned int idx)
 	return b25g_pvt[domain * OPP_COUNT + idx][0] * 1000;
 }
 
+/* The Energy Model asks for a ceiling in kHz, whereas MCUPM numbers
+ * the highest rate first. Only used when building the two policy tables.
+ */
+static inline bool mt6877_power_at(unsigned int domain, unsigned long *power,
+				   unsigned long *khz)
+{
+	int i;
+
+	if (domain >= CPU_DOMAINS)
+		return false;
+	for (i = OPP_COUNT - 1; i >= 0; i--) {
+		unsigned int rate = mt6877_rate(domain, i);
+
+		if (rate < *khz)
+			continue;
+		*khz = rate;
+		*power = b25g_active_uw[domain][i];
+		return true;
+	}
+	return false;
+}
+
 /* The PPM limit word packs the highest permitted OPP in the upper half.
  * Leave firmware free to go down to the slowest OPP for idle and thermal
  * protection; do not force a voltage floor from a userspace min request.

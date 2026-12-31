@@ -695,6 +695,7 @@ int main(void)
 	check_cgroups();
 	check_program("/schedtune");
 	load_module("/cpufreq-dt.ko", "");
+	load_module("/sched_energy.ko", "");
 	check_program("/freqtimes");
 	check_program("/uidstats");
 	check_program("/blkio");

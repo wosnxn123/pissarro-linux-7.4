@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6877 Pissarro: the MCUPM, not Linux, owns the CPU/CCI rails and PLLs. */
 #include <linux/cpufreq.h>
+#include <linux/energy_model.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
@@ -191,6 +192,29 @@ static int mt6877_offline(struct cpufreq_policy *policy)
 	return 0;
 }
 
+static int mt6877_active_power(struct device *cpu, unsigned long *power,
+			       unsigned long *khz)
+{
+	struct cpufreq_policy *policy = cpufreq_cpu_get_raw(cpu->id);
+	struct mt6877_domain *d = policy->driver_data;
+
+	return mt6877_power_at(d->id, power, khz) ? 0 : -ERANGE;
+}
+
+/* CPUFreq owns the policy throughout synchronous EM registration. Supply
+ * nominal per-core power only; shared CCI costs do not scale per CPU.
+ */
+static void mt6877_register_em(struct cpufreq_policy *policy)
+{
+	const struct em_data_callback cb = EM_DATA_CB(mt6877_active_power);
+	struct device *cpu = get_cpu_device(policy->cpu);
+	int ret;
+
+	ret = em_dev_register_perf_domain(cpu, OPP_COUNT, &cb, policy->related_cpus, true);
+	if (ret && ret != -EEXIST)
+		dev_warn(cpu, "cannot register B25G energy model: %d\n", ret);
+}
+
 static int mt6877_policy_init(struct cpufreq_policy *policy)
 {
 	struct mt6877_mcupm *m = cpufreq_get_driver_data();
@@ -322,6 +346,7 @@ static int mt6877_probe(struct platform_device *pdev)
 		.flags = CPUFREQ_HAVE_GOVERNOR_PER_POLICY | CPUFREQ_IS_COOLING_DEV,
 		.verify = cpufreq_generic_frequency_table_verify,
 		.init = mt6877_policy_init,
+		.register_em = mt6877_register_em,
 		.online = mt6877_online,
 		.offline = mt6877_offline,
 		.target_index = mt6877_target,

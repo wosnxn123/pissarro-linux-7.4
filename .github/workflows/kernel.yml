@@ -12,7 +12,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  kernel:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [android, ram]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -25,24 +29,18 @@ jobs:
       CCACHE_MAXSIZE: 2G
       KBUILD_BUILD_USER: builder
       KBUILD_BUILD_HOST: github-actions
-      # A55 is MT6877's little core. QEMU 8.2 TCG's synthetic max CPU has
-      # FEAT_MOPS with a SETM underflow (QEMU bab209af35037b33).
-      QEMU_CPU: cortex-a55
       KBUILD_BUILD_VERSION: '1'
       LOCALVERSION: ''
-      PISSARRO_OTA: https://cdnorg.d.miui.com/OS1.0.24.0.TKTCNXM/miui_PISSARRO_OS1.0.24.0.TKTCNXM_77f85b2180_13.0.zip
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Install cross toolchain, DTC and QEMU
+      - name: Install LLVM and build tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev libelf-dev \
             clang-18 llvm-18 libclang-18-dev lld-18 ccache device-tree-compiler \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm \
-            gcc-arm-linux-gnueabihf libc6-dev-armhf-cross e2fsprogs f2fs-tools \
-            fdisk nbdkit-plugin-python python3-protobuf protobuf-compiler fsverity openssl
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-arm-linux-gnueabihf libc6-dev-armhf-cross fsverity openssl
           echo "KBUILD_BUILD_TIMESTAMP=$(git log -1 --format=%cD)" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: sources
@@ -57,18 +55,23 @@ jobs:
         with:
           path: work/sources
           key: ${{ steps.sources.outputs.cache-primary-key }}
-      - name: Prepare pinned Linux, Rely and MT6877 sources
+      - name: Prepare pinned Linux, Rely, MCUPM and energy tables
         run: bash ci/prepare.sh
-      - name: Verify Rely and Xiaomi OS1.0.24.0.TKTCNXM overlays on four Android tables and the RAM probe
-        run: bash ci/board.sh
+      - name: Build board trees and cross-compile the 32-bit and 64-bit guest checks
+        if: matrix.target == 'android'
+        run: |
+          bash ci/board-build.sh
+          bash ci/guests.sh
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: compiler-cache
         with:
           path: |
             work/ccache
             work/bindgen/bin
-          key: kernel-v1-${{ github.sha }}
-          restore-keys: kernel-v1-
+          key: kernel-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: |
+            kernel-${{ matrix.target }}-
+            kernel-v1-
       - name: Install Rust source and bindgen for Android Binder
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component rustfmt
@@ -76,14 +79,66 @@ jobs:
             cargo install --locked --root "$PWD/work/bindgen" --version 0.72.1 bindgen-cli
           fi
           echo "$PWD/work/bindgen/bin" >> "$GITHUB_PATH"
-      - name: Build Android and storage-free RAM diagnostic ARM64 kernels separately
+      - name: Compile ${{ matrix.target }} ARM64 kernel
         id: kernel
-        run: bash ci/kernel.sh
-      - name: Test SoC identity, LK, M4U, dual-policy CPU accounting, UFS, FBE, OTA, signed IncFS and the RAM probe
-        run: bash ci/boot.sh
-      - name: Check CCCI, MD1, radio, boot v2 and Xiaomi Android through the late-fs userdata handoff on UFS LU2
-        if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('work/ram-only-parts/initramfs.cpio.gz') != '' }}
-        timeout-minutes: 17
+        run: bash ci/kernel.sh ${{ matrix.target }}
+      - name: Save incremental compiler cache
+        if: ${{ !cancelled() && steps.kernel.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            work/ccache
+            work/bindgen/bin
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+      - name: Save build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: build-failure-${{ matrix.target }}-${{ github.run_id }}
+          path: work/logs/
+          retention-days: 7
+      - name: Hand off only compiled CI inputs, without OTA data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-input-${{ matrix.target }}
+          path: ${{ matrix.target }}.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # A55 is MT6877's little core. QEMU 8.2 TCG's synthetic max CPU has
+      # FEAT_MOPS with a SETM underflow (QEMU bab209af35037b33).
+      QEMU_CPU: cortex-a55
+      PISSARRO_OTA: https://cdnorg.d.miui.com/OS1.0.24.0.TKTCNXM/miui_PISSARRO_OS1.0.24.0.TKTCNXM_77f85b2180_13.0.zip
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install QEMU, UFS and Android image tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu device-tree-compiler \
+            qemu-system-arm e2fsprogs f2fs-tools fdisk nbdkit-plugin-python python3-protobuf protobuf-compiler
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ci-input-*
+          merge-multiple: true
+      - name: Check both kernels and verify four Android tables and isolated RAM tree against both overlays
+        run: |
+          tar -xf ram.tar
+          tar -xf android.tar
+          bash ci/board.sh
+      - name: Restore only the list of OTA ranges read during a successful VM boot
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: work/ota-readset
+          key: ota-readset-v1-${{ hashFiles('ci/stock_ota.py', 'ci/ota_nbd.py') }}
+      - name: Run LK, CPU, storage and RAM checks alongside Xiaomi Android through late-fs
+        timeout-minutes: 20
         run: |
           set -o pipefail
           aosp() {
@@ -98,16 +153,7 @@ jobs:
           aosp tools/mkbootimg gki/generate_gki_certificate.py 6ee0b2e3c3323ae8fccf326bf9a526451eac977005efabf7d129b3063bcfb945
           aosp update_engine update_metadata.proto 91a8bf7bc0001c1efa23d31b32e70ecbec10bd01d6fe70dcf258d575e881d16f
           protoc -I work --python_out=work work/update_metadata.proto
-          cc -Wall -Wextra -Werror -O2 ci/radio.c -o work/radio
-          PYTHONPATH="$PWD/ci:$PWD/work" /usr/bin/python3 -u ci/stock_init.py
-      - name: Save incremental compiler cache
-        if: ${{ !cancelled() && steps.kernel.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            work/ccache
-            work/bindgen/bin
-          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+          PYTHONPATH="$PWD/ci:$PWD/work" bash ci/boot.sh
       - name: Upload diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
