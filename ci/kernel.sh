@@ -57,6 +57,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     fi
 done
 [[ $missing == 0 ]]
+grep -qx 'CONFIG_CMA_SIZE_MBYTES=0' "$out/.config"
 grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
 grep -qx 'CONFIG_DRM_VKMS=m' "$out/.config"
 grep -qx 'CONFIG_SND_ALOOP=m' "$out/.config"

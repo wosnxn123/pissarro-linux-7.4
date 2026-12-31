@@ -13,23 +13,23 @@
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); reboot(RB_POWER_OFF); _exit(1); } } while (0)
 #define PSTORE "/sys/fs/pstore/"
 
-static void check_cma(void)
+static void check_cma(unsigned int expected_mib, int default_pool)
 {
 	FILE *meminfo = fopen("/proc/meminfo", "r");
 	char line[128];
-	unsigned long total = 0;
+	unsigned long total = ~0UL;
 
 	CHECK(meminfo);
 	while (fgets(line, sizeof(line), meminfo))
 		if (sscanf(line, "CmaTotal: %lu kB", &total) == 1)
 			break;
 	fclose(meminfo);
-	/* 848 MiB from the phone's table plus the VM's explicit 16 MiB.
-	 * The additional fixed and no-map regions must not become CMA.
-	 */
 	printf("CmaTotal: %lu KiB\n", total);
-	CHECK(total == (848 + 16) * 1024);
-	CHECK(access("/sys/class/dma_heap/default_cma_region/dev", F_OK) == 0);
+	CHECK(total == expected_mib * 1024);
+	if (default_pool)
+		CHECK(access("/sys/class/dma_heap/default_cma_region/dev", F_OK) == 0);
+	else
+		CHECK(access("/sys/class/dma_heap/default_cma_region/dev", F_OK) < 0 && errno == ENOENT);
 	CHECK(access("/sys/class/dma_heap/zmc-default", F_OK) < 0 && errno == ENOENT);
 }
 
@@ -41,7 +41,7 @@ static void write_record(const char *dev, const char *text)
 	CHECK(close(fd) == 0);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	static const char marker[] = "Pissarro pmsg before warm reset\n";
 	const char *console = PSTORE "console-ramoops-0";
@@ -53,8 +53,22 @@ int main(void)
 	setbuf(stdout, NULL);
 	CHECK(mount("proc", "/proc", "proc", 0, NULL) == 0);
 	CHECK(mount("sysfs", "/sys", "sysfs", 0, NULL) == 0);
+	if (argc == 2) {
+		if (!strcmp(argv[1], "face")) {
+			/* 513 + 128 rounded up to 16 MiB, plus explicit cma=16M. */
+			check_cma(656 + 16, 1);
+		} else {
+			CHECK(!strcmp(argv[1], "invalid"));
+			check_cma(0, 0);
+		}
+		puts("PASS: alternate SSMR layout");
+		reboot(RB_POWER_OFF);
+		return 1;
+	}
+	CHECK(argc == 1);
+	/* The stock 848 MiB window yields only 416 + 64 + 128 MiB. */
+	check_cma(608, 0);
 	CHECK(mount("pstore", PSTORE, "pstore", 0, NULL) == 0);
-	check_cma();
 	previous = fopen(message, "r");
 	if (!previous) {
 		CHECK(errno == ENOENT && access(console, F_OK) < 0 && errno == ENOENT);

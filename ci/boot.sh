@@ -100,11 +100,34 @@ python3 ci/ram.py
 log=work/logs/warm-ram.log
 timeout 60 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 4096 -smp 2 \
     -nographic -nic none -kernel dist/Image-lk.gz -initrd work/ramfs.cpio -dtb work/ram.dtb \
-    -append 'console=ttyAMA0 rdinit=/ram cma=16M panic=0 oops=panic ramoops.mem_address=0x9df00000 ramoops.mem_size=0x100000 ramoops.pmsg_size=0x40000 ramoops.console_size=0x80000' \
+    -append 'console=ttyAMA0 rdinit=/ram panic=0 oops=panic ramoops.mem_address=0x9df00000 ramoops.mem_size=0x100000 ramoops.pmsg_size=0x40000 ramoops.console_size=0x80000' \
     | tee "$log"
 [[ $(grep -cF 'Requesting PSCI warm reset' "$log") == 1 ]]
 grep -F 'PASS: private CMA and warm-reset pmsg + console' "$log"
 if grep -E 'Kernel panic|WARNING: |BUG: |Oops:|failed to (allocate memory for node|reserve memory for node)' "$log"; then exit 1; fi
+
+# A larger face scenario must be rounded up, not added to SVP. Bad feature
+# cells must not convert the placement window into a DMA pool or free it.
+for variant in face truncated overflow oversized; do
+    cp work/ram.dtb work/ram-variant.dtb
+    args='-- invalid'
+    case $variant in
+        face) cells=(2d_fr-size 0 20100000); args='cma=16M -- face' ;;
+        truncated) cells=(wfd-size 4000000) ;;
+        overflow) cells=(svp-region-based-size ffffffff ffffffff) ;;
+        oversized) cells=(2d_fr-size 0 35000000) ;;
+    esac
+    fdtput -t x work/ram-variant.dtb /memory-ssmr-features "${cells[@]}"
+    log="work/logs/ram-$variant.log"
+    timeout 40 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 4096 -smp 2 \
+        -nographic -no-reboot -nic none -kernel dist/Image-lk.gz -initrd work/ramfs.cpio -dtb work/ram-variant.dtb \
+        -append "console=ttyAMA0 rdinit=/ram panic=1 oops=panic $args" | tee "$log"
+    grep -F 'PASS: alternate SSMR layout' "$log"
+    if [[ $variant != face ]]; then
+        grep -F '(868352 KiB) map reusable zmc-default' "$log"
+    fi
+    if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
+done
 
 truncate -s 256M work/template.raw
 mkfs.f2fs -g android -q -f work/template.raw
