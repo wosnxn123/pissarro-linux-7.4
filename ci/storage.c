@@ -64,23 +64,63 @@ static void create_mapper(const char *backing)
 	close(ctl);
 }
 
-static void check_ufs(int fd)
+/* SCSI scans asynchronously. Resolve LU2 by its SCSI address rather than
+ * assuming it will always receive the third disk letter. */
+static char ufs_user_disk(void)
 {
-	char line[256];
-	int shift, sector;
-	unsigned long long count;
-	FILE *f = fopen("/sys/block/sda/device/unit_descriptor/logical_block_size", "r");
+	static const int size_mib[] = { 4, 8, 384 };
+	char path[128], line[256], disk = 0;
 
-	CHECK(f && fscanf(f, "%i", &shift) == 1 && shift == 12);
-	fclose(f);
-	f = fopen("/sys/block/sda/device/unit_descriptor/logical_block_count", "r");
-	CHECK(f && fscanf(f, "%llx", &count) == 1 && count == DATA_SIZE / 4096);
-	fclose(f);
-	CHECK(ioctl(fd, BLKSSZGET, &sector) == 0 && sector == (1 << shift));
-	f = fopen("/sys/block/sda/queue/scheduler", "r");
+	for (int lu = 0; lu < 3; lu++) {
+		unsigned long long count;
+		int shift;
+		FILE *f;
+
+		disk = 0;
+		for (int tries = 0; !disk && tries < 500; tries++) {
+			for (char d = 'a'; d <= 'c'; d++) {
+				snprintf(path, sizeof(path), "/sys/bus/scsi/devices/0:0:0:%d/block/sd%c/dev", lu, d);
+				if (!access(path, F_OK)) {
+					disk = d;
+					break;
+				}
+			}
+			if (!disk)
+				usleep(10000);
+		}
+		CHECK(disk);
+		snprintf(path, sizeof(path), "/sys/block/sd%c/device/unit_descriptor/logical_block_size", disk);
+		f = fopen(path, "r");
+		CHECK(f && fscanf(f, "%i", &shift) == 1 && shift == 12);
+		fclose(f);
+		snprintf(path, sizeof(path), "/sys/block/sd%c/device/unit_descriptor/logical_block_count", disk);
+		f = fopen(path, "r");
+		CHECK(f && fscanf(f, "%llx", &count) == 1 && count == (unsigned int)size_mib[lu] * MIB / 4096);
+		fclose(f);
+	}
+	snprintf(path, sizeof(path), "/sys/block/sd%c/queue/scheduler", disk);
+	FILE *f = fopen(path, "r");
 	CHECK(f && fgets(line, sizeof(line), f) && strstr(line, "[bfq]"));
 	fclose(f);
-	puts("UFS: LU0 descriptor, 4096-byte sectors and BFQ verified");
+	return disk;
+}
+
+static void check_partition(const char *name, const char *number, const char *label)
+{
+	char path[64], line[128];
+	int have_number = 0, have_label = 0;
+
+	snprintf(path, sizeof(path), "/sys/class/block/%s/uevent", name);
+	for (int tries = 0; tries < 500 && access(path, F_OK); ++tries)
+		usleep(10000);
+	FILE *f = fopen(path, "r");
+	CHECK(f);
+	while (fgets(line, sizeof(line), f)) {
+		have_number |= !strcmp(line, number);
+		have_label |= !strcmp(line, label);
+	}
+	CHECK(!ferror(f) && have_number && have_label);
+	fclose(f);
 }
 
 /* Copy a fresh Android-format filesystem through the mapping, not under it. */
@@ -88,9 +128,21 @@ static void prepare_disks(void)
 {
 	static char buf[MIB];
 	int ufs = getenv("CI_UFS") != NULL;
-	const char *paths[] = { "/dev/vda", "/dev/vdb", ufs ? "/dev/sda" : "/dev/vdc" };
+	const char *paths[] = { "/dev/vda", "/dev/vdb", "/dev/vdc" };
 	const char *metadata = NULL, *scratch = NULL;
+	char meta_dev[16], data_dev[16];
 	int source = -1;
+
+	if (ufs) {
+		char disk = ufs_user_disk();
+
+		snprintf(meta_dev, sizeof(meta_dev), "/dev/sd%c13", disk);
+		snprintf(data_dev, sizeof(data_dev), "/dev/sd%c74", disk);
+		paths[1] = meta_dev;
+		paths[2] = data_dev;
+		check_partition(meta_dev + 5, "PARTN=13\n", "PARTNAME=metadata\n");
+		check_partition(data_dev + 5, "PARTN=74\n", "PARTNAME=userdata\n");
+	}
 
 	/* Probe order depends on the virtio-mmio bus numbering. */
 	for (size_t i = 0; i < 3; i++) {
@@ -98,30 +150,29 @@ static void prepare_disks(void)
 		char attr[32];
 		int ro, fd;
 
-		snprintf(attr, sizeof(attr), "/sys/block/%s/dev", paths[i] + 5);
-		/* ufshcd scans the LUs asynchronously, even with synchronous SCSI. */
-		if (ufs && i == 2)
-			for (int tries = 0; tries < 500 && access(attr, F_OK); ++tries)
-				usleep(10000);
+		snprintf(attr, sizeof(attr), "/sys/class/block/%s/dev", paths[i] + 5);
 		CHECK(device_node(attr, paths[i], S_IFBLK) == 0);
 		fd = open(paths[i], O_RDONLY);
 
 		CHECK(fd >= 0 && ioctl(fd, BLKGETSIZE64, &bytes) == 0 && ioctl(fd, BLKROGET, &ro) == 0);
+		if (ufs && i) {
+			int sector;
+			CHECK(ioctl(fd, BLKSSZGET, &sector) == 0 && sector == 4096);
+			CHECK(!ro && bytes == (i == 1 ? 32 * MIB : DATA_SIZE));
+		}
 		if (bytes == 32 * MIB && !ro)
 			metadata = paths[i];
-		else if (bytes == DATA_SIZE && !ro) {
-			if (ufs) {
-				CHECK(i == 2);
-				check_ufs(fd);
-			}
+		else if (bytes == DATA_SIZE && !ro)
 			scratch = paths[i];
-		} else if (bytes == DATA_SIZE && ro) {
+		else if (bytes == DATA_SIZE && ro) {
 			source = fd;
 			continue;
 		}
 		close(fd);
 	}
 	CHECK(metadata && scratch && source >= 0);
+	if (ufs)
+		puts("UFS: LU2 metadata #13 and userdata #74, 4096-byte sectors and BFQ verified");
 	CHECK(mount(metadata, "/metadata", "ext4", MOUNT_FLAGS, "discard") == 0);
 	CHECK(mkdir("/metadata/vold", 0700) == 0 && mkdir("/metadata/vold/metadata_encryption", 0700) == 0);
 	CHECK(umount("/metadata") == 0);

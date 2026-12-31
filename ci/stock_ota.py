@@ -166,12 +166,20 @@ def prepare(root):
               for p in PHYSICAL}
     layout.update(misc=4 * MIB, para=4 * MIB, super=total)
     layout.update(dict.fromkeys(EXT4_TYPES, 32 * MIB))
+    # Reproduce the observed GPT indices for the three critical first-stage
+    # partitions. Other indices and all physical offsets are VM-only.
+    numbers = {"metadata": 13, "boot_a": 32, "super": 61}
+    free = (n for n in range(1, 129) if n not in numbers.values())
+    for name in layout:
+        if name not in numbers:
+            numbers[name] = next(free)
     table = "label: gpt\nunit: sectors\n\n"
     start = MIB
     gpt = {}
-    for name, size in layout.items():
+    for name in sorted(layout, key=numbers.get):
+        size = layout[name]
         gpt[name] = start
-        table += f"start={start // 512}, size={size // 512}, name={name}\n"
+        table += f"vda{numbers[name]}: start={start // 512}, size={size // 512}, name={name}\n"
         start += align(size)
     path = root / "disk"
     with path.open("w+b", buffering=0) as disk:

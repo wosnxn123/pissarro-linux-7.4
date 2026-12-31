@@ -156,28 +156,61 @@ for kernel in dist/Image-lk.gz work/aligned; do
     # Test an LK alarm boot from UFS and a tag truncated after its header.
     tag=(04000000 01000000)
     extra_args=''
-    userdata=(-device virtio-blk-device,drive=data)
     if [[ $kernel == work/aligned ]]; then
         tag+=(07000000 02000000)
-        # The same dm-default-key and fscrypt test over a real UFS stack,
-        # not MT6877 MMIO or the phone's flash. QEMU supplies 4 KiB LBAs.
         extra_args='androidboot.tee_type=2 CI_UFS=1'
-        userdata=(-device ufs,id=ufs0,serial=ci -device ufs-lu,bus=ufs0,drive=data,lun=0)
+        # Only the partition numbers come from Pissarro. Never use a host
+        # block device, phone image or real partition offsets in these tests.
+        truncate -s 4M work/lu0.raw
+        truncate -s 8M work/lu1.raw
+        truncate -s 384M work/lu2.raw
+        cat > work/ufs.layout <<'EOF'
+label: gpt
+unit: sectors
+sector-size: 4096
+
+lu2p13: start=256, size=8192, name=metadata
+lu2p74: start=16384, size=65536, name=userdata
+EOF
+        # On Ubuntu 24.04 sfdisk alone converts regular files to 512-byte
+        # sectors. Import its script with fdisk's explicit 4 KiB geometry.
+        printf 'I\nwork/ufs.layout\nw\n' | fdisk -b 4096 work/lu2.raw
+        mke2fs -t ext4 -F -q -b 4096 -E offset=1048576 work/lu2.raw 8192
+        dd if=/dev/urandom of=work/ufs.guard bs=4096 count=1 status=none
+        for block in 16383 81920; do
+            dd if=work/ufs.guard of=work/lu2.raw bs=4096 seek="$block" conv=notrunc status=none
+        done
+        sha256sum work/lu{0,1}.raw > work/other-lus.sha256
+        disks=(-device ufs,id=ufs0,serial=ci)
+        for lu in 0 1 2; do
+            disks+=(-drive "if=none,id=lu$lu,file=work/lu$lu.raw,format=raw,discard=unmap"
+                    -device "ufs-lu,bus=ufs0,drive=lu$lu,lun=$lu")
+        done
+    else
+        truncate -s 32M work/metadata.raw
+        mke2fs -t ext4 -F -q -b 4096 work/metadata.raw
+        truncate -s 256M work/userdata.raw
+        disks=(-drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta
+               -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=data)
     fi
     fdtput -p -t x work/smoke.dtb /chosen atag,boot "${tag[@]}"
-    truncate -s 32M work/metadata.raw
-    mke2fs -t ext4 -F -q -b 4096 work/metadata.raw
-    truncate -s 0 work/userdata.raw
-    truncate -s 256M work/userdata.raw
     timeout 150 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 1536 -smp 2 \
         -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio -dtb work/smoke.dtb \
         -device virtio-rng-device \
-        -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \
-        -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap "${userdata[@]}" \
-        -append "console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007 $extra_args" | tee "$log"
+        "${disks[@]}" -append "console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007 $extra_args" | tee "$log"
     if [[ $kernel == work/aligned ]]; then
-        grep -F 'UFS: LU0 descriptor, 4096-byte sectors and BFQ verified' "$log"
+        grep -F 'UFS: LU2 metadata #13 and userdata #74, 4096-byte sectors and BFQ verified' "$log"
+        sha256sum -c work/other-lus.sha256
+        for block in 16383 81920; do
+            cmp -n 4096 work/ufs.guard work/lu2.raw 0 "$((block * 4096))"
+        done
+        echo 'UFS: LU0, LU1 and both boundaries of userdata preserved'
+        # QEMU 8.2 hw/ufs/ufs.c ufs_process_uiccmd lacks DME_GET. A
+        # successful I/O test does not exercise physical UniPro negotiation.
+        if grep -qF 'Failed getting max supported power mode' "$log"; then
+            echo '::notice::QEMU UFS lacks lane negotiation; physical MT6877 power modes remain unverified.'
+        fi
     fi
     grep -F 'F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount' "$log"
     for context in binder hwbinder vndbinder; do

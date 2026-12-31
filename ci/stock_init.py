@@ -14,6 +14,7 @@ class StockBoot:
     """Track first stage, policy handoff and actual second-stage coldboot."""
 
     def __init__(self):
+        self.metadata = False
         self.avb = False
         self.policy = False
         self.second = False
@@ -29,6 +30,8 @@ class StockBoot:
         self.rescue = False
 
     def accept(self, line):
+        if "__mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success" in line:
+            self.metadata = True
         if "Returning avb_handle with status: Success" in line:
             self.avb = True
         if self.avb and "Built verity table:" in line and "restart_on_corruption" in line:
@@ -39,8 +42,9 @@ class StockBoot:
         if mount:
             self.missing.discard(mount[1])
         if "init: Loading SELinux policy" in line:
-            if self.missing or len(self.verified) != len(LOGICAL):
-                raise RuntimeError(f"Missing stock mounts {self.missing} or verity tables: {self.verified}")
+            if not self.metadata or self.missing or len(self.verified) != len(LOGICAL):
+                raise RuntimeError(f"Stock metadata mounted: {self.metadata}, missing mounts: {self.missing}, "
+                                   f"verity tables: {self.verified}")
             self.policy = True
         if self.policy and "init: init second stage started!" in line:
             self.second = True
@@ -101,7 +105,7 @@ def boot(root, uri=None):
         # Android manages tracefs itself. Use the Binder driver's optional
         # context-manager log bit (15) in addition to its normal mask (7).
         args += " binder.debug_mask=0x8007"
-    args += " androidboot.boot_devices=bootdevice"
+    args += " androidboot.boot_devices=bootdevice,soc/11230000.mmc,11230000.mmc,soc/11270000.ufshci,11270000.ufshci"
     cmd += ["-device", "virtio-rng-device", "-append", args]
     started = False
     warning = False
