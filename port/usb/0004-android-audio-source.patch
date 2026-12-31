@@ -1,0 +1,90 @@
+Subject: [PATCH] usb: gadget: expose Android accessory audio and its PCM address
+
+Keep Android's fixed-rate playback card distinct from configurable UAC1:
+the latter exposes pitch and mixer controls and imposes different PCM
+period and ring size limits. Publish the address on the function device
+under its own Android gadget, not on whichever UDC is currently bound.
+Only the gadget itself has a USB_STATE attribute and android_usb drvdata.
+
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -199,6 +199,9 @@
+ config USB_F_UAC1_LEGACY
+ 	tristate
+ 
++config USB_F_AUDIO_SRC
++	bool
++
+ config USB_F_UAC2
+ 	tristate
+ 
+@@ -405,6 +408,17 @@
+ 	  This is a legacy driver and requires a real Audio codec
+ 	  to be present on the device.
+ 
++config USB_CONFIGFS_F_AUDIO_SRC
++	bool "Android Open Accessory audio source"
++	depends on USB_CONFIGFS=y && SND=y
++	select ANDROID_USB_CONFIGFS_UEVENT
++	select SND_PCM
++	select USB_F_AUDIO_SRC
++	help
++	  Provide audio_source instances for Android Open Accessory 2.0.
++	  Userspace plays 44.1 kHz stereo S16_LE into the ALSA device
++	  identified by /sys/class/android_usb/f_audio_source/pcm.
++
+ config USB_CONFIGFS_F_UAC2
+ 	bool "Audio Class 2.0"
+ 	depends on USB_CONFIGFS
+--- a/drivers/usb/gadget/function/Makefile
++++ b/drivers/usb/gadget/function/Makefile
+@@ -38,6 +38,8 @@
+ obj-$(CONFIG_USB_F_UAC1)	+= usb_f_uac1.o
+ usb_f_uac1_legacy-y		:= f_uac1_legacy.o u_uac1_legacy.o
+ obj-$(CONFIG_USB_F_UAC1_LEGACY)	+= usb_f_uac1_legacy.o
++usb_f_audio_source-y		:= f_audio_source.o
++obj-$(CONFIG_USB_F_AUDIO_SRC)	+= usb_f_audio_source.o
+ usb_f_uac2-y			:= f_uac2.o
+ obj-$(CONFIG_USB_F_UAC2)	+= usb_f_uac2.o
+ usb_f_uvc-y			:= f_uvc.o uvc_queue.o uvc_v4l2.o uvc_video.o uvc_configfs.o
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -13,6 +13,7 @@
+ #include <linux/usb/webusb.h>
+ #include "configfs.h"
+ #include "u_os_desc.h"
++#include "function/f_audio_source.h"
+ 
+ static int check_user_usb_string(const char *name,
+ 		struct usb_gadget_strings *stringtab_dev)
+@@ -102,7 +103,6 @@
+ 
+ static const struct class android_usb_class = {
+ 	.name = "android_usb",
+-	.dev_groups = android_usb_groups,
+ };
+ 
+ static void android_notify(struct android_usb *usb, enum android_usb_state state)
+@@ -161,7 +161,8 @@
+ 	usb->id = ida_alloc(&android_usb_ids, GFP_KERNEL);
+ 	if (usb->id < 0)
+ 		return usb->id;
+-	usb->dev = device_create(&android_usb_class, NULL, 0, usb, "android%d", usb->id);
++	usb->dev = device_create_with_groups(&android_usb_class, NULL, 0, usb,
++					     android_usb_groups, "android%d", usb->id);
+ 	if (IS_ERR(usb->dev)) {
+ 		ida_free(&android_usb_ids, usb->id);
+ 		return PTR_ERR(usb->dev);
+@@ -758,5 +759,12 @@
+ 	}
+ 
+ 	gi = container_of(group, struct gadget_info, functions_group);
++	if (IS_ENABLED(CONFIG_USB_CONFIGFS_F_AUDIO_SRC) && !strcmp(func_name, "audio_source")) {
++		ret = audio_source_create_device(fi, gi->android.dev, gi->android.id);
++		if (ret) {
++			usb_put_function_instance(fi);
++			return ERR_PTR(ret);
++		}
++	}
+ 
+ 	mutex_lock(&gi->lock);

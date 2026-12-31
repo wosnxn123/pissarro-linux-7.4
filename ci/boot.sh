@@ -49,8 +49,10 @@ for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
         -isystem work/linux/drivers/misc/mediatek/teei/400/common/include ci/utos.c -o "work/utos-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -Iport/android/linux/include/uapi \
         ci/memory.c -o "work/memory-$arch"
-    "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -Iport/usb/linux/include/uapi \
-        ci/mtp.c -o "work/mtp-$arch"
+    for program in mtp accessory; do
+        "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -Iport/usb/linux/include/uapi \
+            "ci/$program.c" -o "work/$program-$arch"
+    done
     "$arch-gcc" -Wall -Wextra -Werror -O2 -DMALI_USE_CSF=0 -DMTK_GPU_BM_2 \
         -Iwork/include -include work/linux/include/linux/kconfig.h \
         -isystem "$rely_gpu/include/uapi/gpu/arm/midgard" -c ci/mali_rely.c -o "work/rely-$arch.o"
@@ -88,6 +90,8 @@ file /hwc64 work/hwc-aarch64-linux-gnu 755 0 0
 file /hwc32 work/hwc-arm-linux-gnueabihf 755 0 0
 file /mtp64 work/mtp-aarch64-linux-gnu 755 0 0
 file /mtp32 work/mtp-arm-linux-gnueabihf 755 0 0
+file /accessory64 work/accessory-aarch64-linux-gnu 755 0 0
+file /accessory32 work/accessory-arm-linux-gnueabihf 755 0 0
 file /mali64 work/mali-aarch64-linux-gnu 755 0 0
 file /mali32 work/mali-arm-linux-gnueabihf 755 0 0
 file /utos64 work/utos-aarch64-linux-gnu 755 0 0
@@ -223,6 +227,9 @@ EOF
         grep -F "binder_context_manager: context=$context registered=0" "$log"
     done
     grep -F 'PASS: LK framebuffer ownership and MTK ARM_V7S translations' "$log"
+    for bits in 32 64; do
+        grep -F "$bits-bit AOA: events, bulk traffic, teardown and USB audio frames passed" "$log"
+    done
     grep -F 'PASS: Pissarro kernel VM smoke' "$log"
     if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
 done

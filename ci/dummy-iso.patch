@@ -1,0 +1,119 @@
+Subject: [CI only] dummy_hcd: transfer one ISO IN packet per 1 ms tick
+
+The guest-only dummy_hcd.ko exercises USB Audio Class transfers via usbfs.
+Neither this module nor its virtual endpoints are part of the phone image.
+
+--- a/drivers/usb/gadget/udc/dummy_hcd.c
++++ b/drivers/usb/gadget/udc/dummy_hcd.c
+@@ -165,7 +165,7 @@
+ 		.caps = _caps, \
+ 	}
+ 
+-/* we don't provide isochronous endpoints since we don't support them */
++/* CI supports one 1-ms ISO IN endpoint alongside the bulk endpoints. */
+ #define TYPE_BULK_OR_INT	(USB_EP_CAPS_TYPE_BULK | USB_EP_CAPS_TYPE_INT)
+ 
+ 	/* everyone has ep0 */
+@@ -176,9 +176,9 @@
+ 		USB_EP_CAPS(USB_EP_CAPS_TYPE_BULK, USB_EP_CAPS_DIR_IN)),
+ 	EP_INFO("ep2out-bulk",
+ 		USB_EP_CAPS(USB_EP_CAPS_TYPE_BULK, USB_EP_CAPS_DIR_OUT)),
+-/*
+-	EP_INFO("ep3in-iso",
+-		USB_EP_CAPS(USB_EP_CAPS_TYPE_ISO, USB_EP_CAPS_DIR_IN)),
++	EP_INFO("ep3in-iso",
++		USB_EP_CAPS(USB_EP_CAPS_TYPE_ISO, USB_EP_CAPS_DIR_IN)),
++/*
+ 	EP_INFO("ep4out-iso",
+ 		USB_EP_CAPS(USB_EP_CAPS_TYPE_ISO, USB_EP_CAPS_DIR_OUT)),
+ */
+@@ -256,7 +256,8 @@
+ 	struct urb		*urb;
+ 	struct list_head	urbp_list;
+ 	struct sg_mapping_iter	miter;
+-	u32			miter_started;
++	u32			miter_started;
++	unsigned int		iso_next;
+ };
+ 
+ 
+@@ -1328,7 +1329,8 @@
+ 	if (!urbp)
+ 		return -ENOMEM;
+ 	urbp->urb = urb;
+-	urbp->miter_started = 0;
++	urbp->miter_started = 0;
++	urbp->iso_next = 0;
+ 
+ 	dum_hcd = hcd_to_dummy_hcd(hcd);
+ 	spin_lock_irqsave(&dum_hcd->dum->lock, flags);
+@@ -1596,7 +1598,47 @@
+ 	return sent;
+ }
+ 
+-static int periodic_bytes(struct dummy *dum, struct dummy_ep *ep)
++/* QEMU CI: at most one single-transaction packet per timer tick.
++ * Both sides use a contiguous buffer. No OUT, SG, high-bandwidth or
++ * scheduled starts. Empty slots are missed frames, not successful audio.
++ */
++static int dummy_iso_in(struct dummy *dum, struct urbp *up, struct dummy_ep *ep)
++{
++	struct urb *urb = up->urb;
++	struct usb_iso_packet_descriptor *frame;
++	struct dummy_request *req;
++
++	if (!usb_urb_dir_in(urb) || !(urb->transfer_flags & URB_ISO_ASAP) ||
++	    urb->num_sgs || !urb->transfer_buffer || !ep->desc ||
++	    !usb_endpoint_xfer_isoc(ep->desc) || mod_data.tick_us != 1000 ||
++	    urb->interval != (dum->gadget.speed == USB_SPEED_HIGH ? 8 : 1) ||
++	    up->iso_next >= urb->number_of_packets)
++		return -EOPNOTSUPP;
++	frame = &urb->iso_frame_desc[up->iso_next++];
++	if (frame->offset > urb->transfer_buffer_length ||
++	    frame->length > urb->transfer_buffer_length - frame->offset)
++		return -EINVAL;
++	frame->actual_length = 0;
++	frame->status = -EXDEV;
++	req = list_first_entry_or_null(&ep->queue, struct dummy_request, queue);
++	if (req) {
++		if (req->req.num_sgs || !req->req.buf || req->req.length > ep->ep.maxpacket)
++			return -EINVAL;
++		frame->actual_length = min(frame->length, req->req.length);
++		frame->status = req->req.length > frame->length ? -EOVERFLOW : 0;
++		memcpy(urb->transfer_buffer + frame->offset, req->req.buf, frame->actual_length);
++		urb->actual_length += frame->actual_length;
++		list_del_init(&req->queue);
++		req->req.actual = req->req.length;
++		req->req.status = 0;
++		dummy_giveback(dum, &ep->ep, req);
++	}
++	if (frame->status)
++		urb->error_count++;
++	return up->iso_next == urb->number_of_packets ? 0 : -EINPROGRESS;
++}
++
++static int periodic_bytes(struct dummy *dum, struct dummy_ep *ep)
+ {
+ 	int	limit = ep->ep.maxpacket;
+ 
+@@ -2009,18 +2051,8 @@
+ 		limit = total;
+ 		switch (usb_pipetype(urb->pipe)) {
+ 		case PIPE_ISOCHRONOUS:
+-			/*
+-			 * We don't support isochronous.  But if we did,
+-			 * here are some of the issues we'd have to face:
+-			 *
+-			 * Is it urb->interval since the last xfer?
+-			 * Use urb->iso_frame_desc[i].
+-			 * Complete whether or not ep has requests queued.
+-			 * Report random errors, to debug drivers.
+-			 */
+-			limit = max(limit, periodic_bytes(dum, ep));
+-			status = -EINVAL;	/* fail all xfers */
+-			break;
++			status = dummy_iso_in(dum, urbp, ep);
++			break;
+ 
+ 		case PIPE_INTERRUPT:
+ 			/* FIXME is it urb->interval since the last xfer?

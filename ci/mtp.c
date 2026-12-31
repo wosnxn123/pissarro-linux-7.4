@@ -1,36 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* QEMU initramfs only. One dummy_hcd port, no physical USB passthrough. */
 #define _GNU_SOURCE
-#include <errno.h>
-#include <fcntl.h>
-#include <linux/netlink.h>
-#include <linux/usb/ch9.h>
+#include "usb_host.h"
 #include <linux/usb/f_mtp.h>
 #include <linux/usb/functionfs.h>
-#include <linux/usbdevice_fs.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include "device_node.h"
-
-#define CHECK(expr) do { if (!(expr)) { \
-	fprintf(stderr, "%zu-bit USB %s:%d: %s (%m)\n", sizeof(void *) * 8, __FILE__, __LINE__, #expr); \
-	exit(1); \
-} } while (0)
-
-#define GADGET "/config/usb_gadget/g1/"
-#define PORT "/sys/bus/usb/devices/1-1/"
 #define TRANSPORT "/dev/mtp_usb"
 #define MTP_DEV "/sys/class/misc/mtp_usb/dev"
-#define LINK GADGET "configs/b.1/f1"
 #define ADB_LINK GADGET "configs/b.1/f2"
 #define OS_LINK GADGET "os_desc/b.1"
 #define GUID_KEY "DeviceInterfaceGUID"
@@ -39,30 +16,6 @@
 static unsigned char object[16384 + 181];
 static const unsigned char command[] = { 12, 0, 0, 0, 1, 0, 9, 0x10, 42, 0, 0, 0 };
 static const unsigned char event[] = { 12, 0, 0, 0, 4, 0, 2, 0x40, 42, 0, 0, 0 };
-
-static void put(const char *attribute, const char *value)
-{
-	int fd = open(attribute, O_WRONLY);
-
-	CHECK(fd >= 0);
-	CHECK(write(fd, value, strlen(value)) == (ssize_t)strlen(value));
-	CHECK(close(fd) == 0);
-}
-
-static int number(const char *path)
-{
-	char buf[16];
-	int fd = open(path, O_RDONLY);
-	if (fd < 0) {
-		CHECK(errno == ENOENT);
-		return -1;
-	}
-	ssize_t n = read(fd, buf, sizeof(buf) - 1);
-	CHECK(n >= 0);
-	close(fd);
-	buf[n] = '\0';
-	return atoi(buf);
-}
 
 static void state_is(const char *expected)
 {
@@ -80,30 +33,7 @@ static void state_is(const char *expected)
 /* UsbDeviceManager observes this exact devpath, not the UDC's state attribute. */
 static void expect_event(int fd, const char *state)
 {
-	char buf[8192];
-
-	for (;;) {
-		ssize_t n = recv(fd, buf, sizeof(buf), 0);
-		CHECK(n > 0 && buf[n - 1] == '\0');
-		if (strcmp(buf, "change@/devices/virtual/android_usb/android0"))
-			continue;
-		for (const char *p = buf; p < buf + n; p += strlen(p) + 1) {
-			if (!strncmp(p, "USB_STATE=", 10)) {
-				if (strcmp(p + 10, state)) {
-					fprintf(stderr, "Expected USB_STATE=%s, got %s\n", state, p);
-					exit(1);
-				}
-				return;
-			}
-		}
-	}
-}
-
-static void transfer(int fd, unsigned ep, void *data, unsigned len)
-{
-	struct usbdevfs_bulktransfer io = { .ep = ep, .len = len, .timeout = 3000, .data = data };
-
-	CHECK(ioctl(fd, USBDEVFS_BULK, &io) == (int)len);
+	expect_uevent(fd, "change@/devices/virtual/android_usb/android0", "USB_STATE=", state);
 }
 
 /* Android 13 daemon/usb_ffs.cpp v2 layout. All CI guests are little endian.
@@ -200,15 +130,12 @@ static void host(int mtp)
 {
 	unsigned char desc[512], data[sizeof(object) + 12];
 	unsigned in = 0, out = 0, intr = 0, intf = 0, adb = 0, adb_in = 0, adb_out = 0;
-	int fd, n;
+	int fd = usb_host_open();
+	int attr = open(PORT "descriptors", O_RDONLY);
 
-	/* Enumeration and SET_CONFIGURATION are asynchronous. */
-	while (number(PORT "bConfigurationValue") != 1)
-		usleep(10000);
-	fd = open(PORT "descriptors", O_RDONLY);
-	CHECK(fd >= 0);
-	n = read(fd, desc, sizeof(desc));
-	close(fd);
+	CHECK(attr >= 0);
+	int n = read(attr, desc, sizeof(desc));
+	close(attr);
 	CHECK(n >= USB_DT_DEVICE_SIZE + USB_DT_CONFIG_SIZE);
 	for (int i = 0; i < n; i += desc[i]) {
 		CHECK(desc[i] >= 2 && i + desc[i] <= n);
@@ -238,10 +165,7 @@ static void host(int mtp)
 		}
 	}
 	CHECK(in && out && (intr & USB_DIR_IN));
-	CHECK(device_node(PORT "dev", "/dev/usb-host", S_IFCHR) == 0);
-	fd = open("/dev/usb-host", O_RDWR);
-	CHECK(unlink("/dev/usb-host") == 0);
-	CHECK(fd >= 0 && ioctl(fd, USBDEVFS_CLAIMINTERFACE, &intf) == 0);
+	CHECK(ioctl(fd, USBDEVFS_CLAIMINTERFACE, &intf) == 0);
 	if (mtp) {
 		CHECK(adb == 1 && adb_in && adb_out && ioctl(fd, USBDEVFS_CLAIMINTERFACE, &adb) == 0);
 		winusb(fd, adb);
@@ -275,11 +199,8 @@ static void session(int fd, const char *function, int mtp)
 		.fd = memfd_create("camera-object", 0), .length = sizeof(object),
 		.offset = 7, .command = 0x1009, .transaction_id = 42,
 	};
-	struct sockaddr_nl addr = { .nl_family = AF_NETLINK, .nl_groups = 1 };
-	int events = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT);
+	int events = usb_events();
 	int status;
-
-	CHECK(events >= 0 && bind(events, (struct sockaddr *)&addr, sizeof(addr)) == 0);
 	state_is("DISCONNECTED");
 	CHECK(range.fd >= 0 && pwrite(range.fd, object, sizeof(object), range.offset) == sizeof(object));
 	CHECK(symlink(function, LINK) == 0);

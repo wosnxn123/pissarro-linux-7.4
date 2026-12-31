@@ -9,8 +9,8 @@
 +	depends on ARM64 && OF_RESERVED_MEM && SYSFS
 +	help
 +	  Check the bootloader's CCCI v2/v3 tag area, MT6877 MD1 v6 image
-+	  header and AP/MD memory bounds. Report the bootloader load result
-+	  via /sys/kernel/ccci/lk_md. This does not power up the modem.
++	  header and AP/MD memory bounds. Expose read-only LK and image
++	  configuration in /sys/kernel/ccci. This does not power up the modem.
 +
  config MT6877_ZMC
  	bool "MT6877 private movable memory pool"

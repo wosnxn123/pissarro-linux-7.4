@@ -1,0 +1,112 @@
+Subject: [PATCH] usb: configfs: negotiate Android Open Accessory before mode switch
+
+The host negotiates AOA while the gadget is still in its original USB
+configuration. Route device requests to the accessory instance of this
+gadget, independent of configuration links. Serialize publication and
+removal with setup, including when an unlinked instance is removed from
+a live gadget. Keep both sides built in to avoid a module dependency cycle.
+
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -192,6 +192,9 @@
+ config USB_F_MTP
+ 	tristate
+ 	default USB_CONFIGFS if USB_CONFIGFS_F_MTP
+ 
++config USB_F_ACC
++	bool
++
+ config USB_F_FS
+ 	select DMA_SHARED_BUFFER
+@@ -389,6 +392,15 @@
+ 	  media server. They share the /dev/mtp_usb interface, so bind
+ 	  only one at a time. The protocol server runs in userspace.
+ 
++config USB_CONFIGFS_F_ACC
++	bool "Android Open Accessory"
++	depends on USB_CONFIGFS=y
++	select USB_F_ACC
++	help
++	  Create /dev/usb_accessory and handle accessory negotiation on
++	  the gadget containing functions/accessory.<instance>. Link the
++	  function after the mode switch to exchange bulk data.
++
+ config USB_CONFIGFS_F_FS
+ 	bool "Function filesystem (FunctionFS)"
+ 	depends on USB_CONFIGFS
+--- a/drivers/usb/gadget/function/Makefile
++++ b/drivers/usb/gadget/function/Makefile
+@@ -32,6 +32,8 @@
+ usb_f_mass_storage-y		:= f_mass_storage.o storage_common.o
+ obj-$(CONFIG_USB_F_MASS_STORAGE)+= usb_f_mass_storage.o
+ usb_f_mtp-y			:= f_mtp.o
+ obj-$(CONFIG_USB_F_MTP)		+= usb_f_mtp.o
++usb_f_accessory-y		:= f_accessory.o
++obj-$(CONFIG_USB_F_ACC)		+= usb_f_accessory.o
+ usb_f_fs-y			:= f_fs.o
+ obj-$(CONFIG_USB_F_FS)		+= usb_f_fs.o
+--- a/drivers/usb/gadget/configfs.h
++++ b/drivers/usb/gadget/configfs.h
+@@ -18,4 +18,8 @@
+ 	return container_of(to_config_group(item), struct usb_os_desc, group);
+ }
+ 
++int acc_ctrlrequest(struct usb_function_instance *fi,
++		    struct usb_composite_dev *cdev,
++		    const struct usb_ctrlrequest *ctrl);
++
+ #endif /*  USB__GADGET__CONFIGFS__H */
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -62,6 +62,9 @@
+ 	struct usb_gadget_strings *gstrings[MAX_USB_STRING_LANGS + 1];
+ 	struct list_head string_list;
+ 	struct list_head available_func;
++#ifdef CONFIG_USB_CONFIGFS_F_ACC
++	struct usb_function_instance *accessory;
++#endif
+ 
+ 	struct usb_composite_driver composite;
+ 	struct usb_composite_dev cdev;
+@@ -760,6 +763,13 @@
+ 
+ 	mutex_lock(&gi->lock);
+ 	list_add_tail(&fi->cfs_list, &gi->available_func);
++#ifdef CONFIG_USB_CONFIGFS_F_ACC
++	if (!strcmp(func_name, "accessory")) {
++		spin_lock_irq(&gi->spinlock);
++		gi->accessory = fi;
++		spin_unlock_irq(&gi->spinlock);
++	}
++#endif
+ 	mutex_unlock(&gi->lock);
+ 	return &fi->group;
+ }
+@@ -775,6 +785,12 @@
+ 
+ 	mutex_lock(&gi->lock);
+ 	list_del(&fi->cfs_list);
++#ifdef CONFIG_USB_CONFIGFS_F_ACC
++	spin_lock_irq(&gi->spinlock);
++	if (gi->accessory == fi)
++		gi->accessory = NULL;
++	spin_unlock_irq(&gi->spinlock);
++#endif
+ 	mutex_unlock(&gi->lock);
+ 	config_item_put(item);
+ }
+@@ -1992,7 +2008,13 @@
+ 		return 0;
+ 	}
+ 
+-	ret = composite_setup(gadget, ctrl);
++	ret = -EOPNOTSUPP;
++#ifdef CONFIG_USB_CONFIGFS_F_ACC
++	if (gi->accessory)
++		ret = acc_ctrlrequest(gi->accessory, cdev, ctrl);
++#endif
++	if (ret == -EOPNOTSUPP)
++		ret = composite_setup(gadget, ctrl);
+ 	/* A failed SET_CONFIGURATION or configuration zero is not configured. */
+ 	android_usb_update(gi, cdev->config ? ANDROID_CONFIGURED : ANDROID_CONNECTED);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);

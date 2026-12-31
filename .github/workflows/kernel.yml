@@ -79,9 +79,9 @@ jobs:
       - name: Configure and build ARM64 kernel
         id: kernel
         run: bash ci/kernel.sh
-      - name: Test CPU rates, thermal limits, CMA, reset, LK, M4U, encrypted storage, HWC, PCM and the isolated USB RAM probe
+      - name: Test CPU, thermals, CMA, reset, LK, M4U, storage, HWC, PCM, USB accessory audio and the RAM probe
         run: bash ci/boot.sh
-      - name: Check LK MD1, radio firmware, boot v2 and Xiaomi Android from 4 KiB UFS LU2 through Binder and ZRAM
+      - name: Check CCCI and LK MD1, radio firmware, boot v2 and Xiaomi Android from 4 KiB UFS LU2 through Binder and ZRAM
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/ram-probe/initramfs.cpio.gz') != '' }}
         timeout-minutes: 17
         run: |

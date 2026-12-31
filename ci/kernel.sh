@@ -37,6 +37,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     PCI_HOST_GENERIC PCI_HOST_COMMON SCSI_UFSHCD_PCI \
     EXTCON PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_F_MTP LEDS_CLASS \
     ANDROID_USB_CONFIGFS_UEVENT USB_CONFIGFS_RNDIS USB_CONFIGFS_ACM USB_CONFIGFS_F_MIDI \
+    USB_F_ACC USB_CONFIGFS_F_ACC USB_F_AUDIO_SRC USB_CONFIGFS_F_AUDIO_SRC \
     DRM_MEDIATEK DRM_MEDIATEK_PISSARRO_HWC DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM \
     MALI_BIFROST MALI_REAL_HW COMMON_CLK_MT6877_MFGCFG MTK_SCPSYS_PM_DOMAINS SYNC_FILE \
     NFC_PN553_DEVICES INPUT_AW8697_HAPTIC_K16 MT6877_IRTX \
@@ -85,6 +86,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
     drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o drivers/watchdog/mtk_wdt.o \
     drivers/ufs/host/ufs-mediatek.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
+    drivers/usb/gadget/function/f_{accessory,audio_source}.o drivers/usb/gadget/udc/dummy_hcd.o \
     drivers/power/supply/mt6360_charger.o drivers/power/supply/pissarro_xmusb350.o drivers/power/supply/bq27xxx_battery.o \
     drivers/usb/mtu3/ drivers/phy/mediatek/phy-mtk-tphy.o \
     drivers/usb/gadget/udc/core.o drivers/usb/gadget/configfs.o drivers/android/ashmem.o drivers/dma-buf/heaps/ \

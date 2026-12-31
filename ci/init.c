@@ -616,7 +616,7 @@ static void check_display(void)
 
 static void check_usb(void)
 {
-	load_module("/dummy_hcd.ko", "");
+	load_module("/dummy_hcd.ko", "tick_us=1000");
 	if (mkdir("/config/usb_gadget/g1", 0770) ||
 	    mkdir("/config/usb_gadget/g1/functions/ffs.adb", 0770) ||
 	    mount("adb", "/adb", "functionfs", 0, "uid=2000,gid=2000") ||
@@ -625,6 +625,8 @@ static void check_usb(void)
 	puts("ADB FunctionFS control endpoint ready");
 	check_program("/mtp64");
 	check_program("/mtp32");
+	check_program("/accessory64");
+	check_program("/accessory32");
 	if (umount("/adb") || rmdir("/config/usb_gadget/g1/functions/ffs.adb") ||
 	    rmdir("/config/usb_gadget/g1") || !access("/sys/class/android_usb/android0/state", F_OK))
 		fail("USB gadget removal");

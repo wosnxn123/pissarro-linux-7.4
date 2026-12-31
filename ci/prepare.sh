@@ -63,6 +63,8 @@ sed -i 's/\r$//' "work/linux/$audio/mt6877-dai-adda.c"
 # Keep the stock HWC userspace ABI without importing its DRM core or KMS headers.
 cp work/sources/rely/include/uapi/drm/mediatek_drm.h work/linux/include/uapi/drm/
 apply_patch "$PWD/ci/vkms-hwc.patch"
+# ISO support is confined to the guest's dummy_hcd module, never the phone UDC.
+apply_patch "$PWD/ci/dummy-iso.patch"
 
 # Never use a board DTS or the complete series from another handset.
 shopt -s nullglob

@@ -2,23 +2,45 @@
 /* PID 1 in the isolated LK metadata tests. No modem, storage or network. */
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <termios.h>
 #include <unistd.h>
 
+#define CCCI "/sys/kernel/ccci/"
+
+static int readback(const char *path, const char *expected)
+{
+	char text[160];
+	struct stat st;
+	FILE *f = fopen(path, "r");
+
+	if (!f || fstat(fileno(f), &st) || (st.st_mode & 0222)) {
+		perror(path);
+		return 0;
+	}
+	size_t n = fread(text, 1, sizeof(text) - 1, f);
+	int ok = expected ? feof(f) && n == strlen(expected) && !memcmp(text, expected, n) :
+			    !n && ferror(f) && errno == ENODATA;
+	text[n] = 0;
+	if (!ok)
+		fprintf(stderr, "%s: expected %s; got %s\n", path, expected ?: "ENODATA", text);
+	fclose(f);
+	return ok;
+}
+
 int main(int argc, char **argv)
 {
-	char text[128], expected[128];
-	const char *path = "/sys/kernel/ccci/lk_md";
-	FILE *f;
+	char expected[160];
 
 	setbuf(stdout, NULL);
-	if (argc != 2 || mount("sysfs", "/sys", "sysfs", 0, NULL))
+	if (argc != 3 || mount("sysfs", "/sys", "sysfs", 0, NULL))
 		goto out;
 	if (!strcmp(argv[1], "absent")) {
-		if (!access(path, F_OK) || errno != ENOENT)
+		if (!access("/sys/kernel/ccci", F_OK) || errno != ENOENT)
 			goto out;
 	} else {
 		if (!strcmp(argv[1], "00000000"))
@@ -26,20 +48,19 @@ int main(int argc, char **argv)
 		else
 			snprintf(expected, sizeof(expected), "LK Load MD:[Enabled](0x%s)\n%s\n", argv[1],
 				 !strcmp(argv[1], "00000001") ? "LK load MD success!" : "LK load MD has error:");
-		f = fopen(path, "r");
-		if (!f) {
-			perror(path);
+		int enabled = !strcmp(argv[1], "00000001"), cap = atoi(argv[2]);
+		if (!readback(CCCI "lk_md", expected) || !readback(CCCI "version", "6\n") ||
+		    !readback(CCCI "md_en", enabled ? "E-D-D-D-D (1->5)\n" : "D-D-D-D-D (1->5)\n") ||
+		    !readback(CCCI "md1_postfix", cap == 14 ? "1_unlwctg_n" : cap == 13 ? "1_unlwtg_n" : NULL))
 			goto out;
-		}
-		size_t n = fread(text, 1, sizeof(text) - 1, f);
-		text[n] = 0;
-		if (!feof(f) || n != strlen(expected) || memcmp(text, expected, n)) {
-			fprintf(stderr, "Expected %sGot %s", expected, text);
+		int n = snprintf(expected, sizeof(expected),
+			"[modem num]:%d\n[modem en]:%d-0-0-0-0\n[MTK_ECCCI_C2K]:%d\n"
+			"[ccci_drv_ver]:V2\n[MTK_MD_CAP]:%d\n", enabled, enabled, cap == 14, cap);
+		snprintf(expected + n, sizeof(expected) - n, "total:%d\n", n);
+		if (!readback(CCCI "kcfg_setting", expected))
 			goto out;
-		}
-		fclose(f);
 	}
-	if (!access("/sys/kernel/ccci/boot", F_OK) || errno != ENOENT)
+	if (!access(CCCI "boot", F_OK) || errno != ENOENT)
 		goto out;
 	printf("PASS: LK MD1 status %s\n", argv[1]);
 out:

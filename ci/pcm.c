@@ -2,14 +2,12 @@
 /* QEMU only: exercise the native and compat ALSA UAPI through snd-aloop. */
 #define _GNU_SOURCE
 #include <fcntl.h>
-#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
-#include <sound/asound.h>
 
 #include "device_node.h"
 
@@ -17,6 +15,8 @@
 	fprintf(stderr, "%zu-bit ALSA %s:%d: %s (%m)\n", sizeof(void *) * 8, __FILE__, __LINE__, #expr); \
 	exit(1); \
 } } while (0)
+
+#include "pcm_params.h"
 
 #define OPEN_NODE(name, flags) open_node("/sys/class/sound/" name "/dev", "/dev/snd/" name, flags)
 
@@ -81,50 +81,6 @@ static long active(int ctl, unsigned int numid)
 	return value.value.integer.value[0];
 }
 
-static void prepare(int fd, int stream, unsigned int device)
-{
-	struct snd_pcm_info info = { 0 };
-	struct snd_pcm_hw_params hw = { .rmask = UINT_MAX };
-	struct snd_pcm_sw_params sw = {
-		.period_step = 1,
-		.avail_min = PERIOD,
-		.start_threshold = BUFFER + 1, /* explicit START after priming */
-		.stop_threshold = BUFFER,
-	};
-	static const struct {
-		int param;
-		unsigned int value;
-	} exact[] = {
-		{ SNDRV_PCM_HW_PARAM_CHANNELS, 2 },
-		{ SNDRV_PCM_HW_PARAM_RATE, RATE },
-		{ SNDRV_PCM_HW_PARAM_PERIOD_SIZE, PERIOD },
-		{ SNDRV_PCM_HW_PARAM_BUFFER_SIZE, BUFFER },
-	};
-
-	CHECK(ioctl(fd, SNDRV_PCM_IOCTL_INFO, &info) == 0);
-	CHECK(info.card == 0 && info.device == device && info.subdevice == 0 && info.stream == stream);
-	hw.masks[SNDRV_PCM_HW_PARAM_ACCESS].bits[0] = 1U << SNDRV_PCM_ACCESS_RW_INTERLEAVED;
-	hw.masks[SNDRV_PCM_HW_PARAM_FORMAT].bits[0] = 1U << SNDRV_PCM_FORMAT_S16_LE;
-	hw.masks[SNDRV_PCM_HW_PARAM_SUBFORMAT].bits[0] = 1U << SNDRV_PCM_SUBFORMAT_STD;
-	for (size_t i = 0; i < sizeof(hw.intervals) / sizeof(hw.intervals[0]); i++)
-		hw.intervals[i].max = UINT_MAX;
-	for (size_t i = 0; i < sizeof(exact) / sizeof(exact[0]); i++) {
-		struct snd_interval *p = &hw.intervals[exact[i].param - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
-
-		p->min = p->max = exact[i].value;
-		p->integer = 1;
-	}
-	CHECK(ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) == 0);
-	for (size_t i = 0; i < sizeof(exact) / sizeof(exact[0]); i++) {
-		const struct snd_interval *p = &hw.intervals[exact[i].param - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
-
-		CHECK(p->min == exact[i].value && p->max == exact[i].value);
-	}
-	CHECK(hw.intervals[SNDRV_PCM_HW_PARAM_FRAME_BITS - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL].min == 32);
-	CHECK(ioctl(fd, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) == 0 && sw.boundary > BUFFER);
-	CHECK(ioctl(fd, SNDRV_PCM_IOCTL_PREPARE) == 0);
-}
-
 static void verify_capture(int capture)
 {
 	frame input[PERIOD];
@@ -157,8 +113,8 @@ int main(void)
 
 	alarm(10);
 	unsigned int numid = find_active(ctl);
-	prepare(play, SNDRV_PCM_STREAM_PLAYBACK, 0);
-	prepare(capture, SNDRV_PCM_STREAM_CAPTURE, 1);
+	prepare_pcm(play, SNDRV_PCM_STREAM_PLAYBACK, 0, 0, RATE, PERIOD, BUFFER);
+	prepare_pcm(capture, SNDRV_PCM_STREAM_CAPTURE, 0, 1, RATE, PERIOD, BUFFER);
 
 	/* Distinct channel tags and a long zero tail keep the playback ring
 	 * supplied even if the guest is descheduled between capture reads.
