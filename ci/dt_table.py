@@ -10,6 +10,8 @@ import struct
 HEADER = struct.Struct(">16I")
 FDT = struct.Struct(">II")
 PAGE = 2048
+STOCK_ARGS = "bootopt=64S3,32N2,64N2 buildvariant=user"
+PROBE_ARGS = STOCK_ARGS + " pissarro.ram_only"
 
 
 def table_header(size):

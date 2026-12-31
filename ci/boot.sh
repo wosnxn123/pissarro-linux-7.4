@@ -234,4 +234,5 @@ EOF
     if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
 done
 bash ci/ram-probe.sh
+sha256sum -c work/other-lus.sha256
 (cd dist && sha256sum Image*.gz *.dtb *.dtbo *.dtb.table ram-probe/* kernel.config kernel.release sources > SHA256SUMS)

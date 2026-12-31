@@ -115,6 +115,18 @@ jobs:
           name: diagnostics-${{ github.run_id }}
           path: work/logs/
           retention-days: 14
+      - name: Checksum the unsigned RAM diagnostic separately from the Android kernel
+        working-directory: work/ram-only
+        run: sha256sum pissarro-7.4-RAM-ONLY-DO-NOT-FLASH.boot-v2 > SHA256SUMS
+      - name: Upload RAM diagnostic only (no Android, do not flash)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pissarro-7.4-RAM-ONLY-DO-NOT-FLASH-${{ github.run_id }}
+          path: |
+            work/ram-only/pissarro-7.4-RAM-ONLY-DO-NOT-FLASH.boot-v2
+            work/ram-only/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload development kernel (not a flashable boot image)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

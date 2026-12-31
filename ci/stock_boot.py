@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Check the Pissarro boot-v2 envelope in the disposable OTA workspace only."""
+"""Check Pissarro boot v2. Only the independently built RAM diagnostic may leave the OTA workspace."""
 from mmap import ACCESS_READ, mmap
 from pathlib import Path
 import subprocess
 import sys
 
-from dt_table import PAGE, check_digest, unpack
+from dt_table import PAGE, PROBE_ARGS, STOCK_ARGS, check_digest, unpack
 from ram import check_layouts, layout
 from unpack_bootimg import unpack_boot_image
 
@@ -24,6 +24,8 @@ def check_boot_images(root, disk, start, partition):
             info.dtb_load_address, info.second_size, info.recovery_dtbo_size) != (
             "ANDROID!", 2, 1660, PAGE, 0x40080000, 0x51100000, 0x47C80000, 0x47C80000, 0, 0):
         raise ValueError("unexpected Pissarro LK boot layout")
+    if info.product_name or info.cmdline != STOCK_ARGS or info.extra_cmdline:
+        raise ValueError("unexpected Pissarro board name or kernel command line")
     base = stock / "base.dtb"
     base.write_bytes(unpack((stock / "dtb").read_bytes()))
     check_digest((stock / "ramdisk").read_bytes(),
@@ -52,22 +54,37 @@ def check_boot_images(root, disk, start, partition):
         ramdisk = probe / "initramfs.cpio.gz" if diagnostic else stock / "ramdisk"
         args[args.index("--ramdisk") + 1] = ramdisk
         args[args.index("--dtb") + 1] = table
+        cmdline = PROBE_ARGS if diagnostic else STOCK_ARGS
+        args[args.index("--cmdline") + 1] = cmdline
         subprocess.run([sys.executable, "work/mkbootimg.py", *args, "--output", payload], check=True)
         used = payload.stat().st_size
-        if used % PAGE or used + 65536 > size:
-            raise ValueError(f"{table}: bad page alignment or insufficient space for AVB")
+        # No AVB footer, original boot padding, vendor ramdisk or appended
+        # recovery content may leak into a newly assembled boot payload.
+        parts = (("kernel", kernel), ("ramdisk", ramdisk), ("dtb", table))
+        expected_size = PAGE + sum((part.stat().st_size + PAGE - 1) & -PAGE for _, part in parts)
+        if used != expected_size or used + 65536 > size:
+            raise ValueError(f"{table}: incorrect payload size or insufficient space for AVB")
         with payload.open("rb") as image:
             actual = image.read(PAGE)
-            # Only kernel size, component ID, DT table size and (for the
-            # diagnostic payload alone) ramdisk size may differ.
-            if diagnostic and int.from_bytes(actual[16:20], "little") != ramdisk.stat().st_size:
-                raise ValueError("wrong probe ramdisk size")
-            for lo, hi in ((0, 8), (12, 16), (20 if diagnostic else 16, 576), (608, 1648), (1652, PAGE)):
+            # Check each changed field rather than skipping the command
+            # line or permitting a stray diagnostic flag on an Android table.
+            if actual[64:576] != cmdline.encode("ascii").ljust(512, b"\0"):
+                raise ValueError(f"{table}: wrong boot mode")
+            for offset, (_, part) in zip((8, 16, 1648), parts):
+                if int.from_bytes(actual[offset:offset + 4], "little") != part.stat().st_size:
+                    raise ValueError(f"{table}: wrong component size for {part.name}")
+            for lo, hi in ((0, 8), (12, 16), (20, 64), (608, 1648), (1652, PAGE)):
                 if actual[lo:hi] != original[lo:hi]:
                     raise ValueError(f"{table}: stock header changed inside {lo}:{hi}")
             image.seek(0)
             unpack_boot_image(image, extracted)
-        for name, source in (("kernel", kernel), ("ramdisk", ramdisk), ("dtb", table)):
+        for name, source in parts:
             subprocess.run(["cmp", source, extracted / name], check=True)
+        if diagnostic:
+            # All three inputs are compiled from source. The signed boot_a
+            # and every payload containing Xiaomi's ramdisk stay temporary.
+            out = Path("work/ram-only")
+            out.mkdir()
+            payload.replace(out / "pissarro-7.4-RAM-ONLY-DO-NOT-FLASH.boot-v2")
         print(f"{table.name}: AOSP boot v2 round trip passed ({used} bytes, unsigned)")
     payload.unlink()

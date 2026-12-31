@@ -1,0 +1,65 @@
+Subject: [PATCH] ufs: refuse both built-in hosts in Pissarro RAM-only mode
+
+The diagnostic tree removes the storage matches. Also refuse controller
+probe before MMIO, DMA or PHY setup if LK replaced that tree but passed
+the diagnostic command line. Exercise the same policy on the PCI UFS
+controller in virt. No normal Android boot takes this path.
+
+--- a/drivers/ufs/host/ufs-mediatek.c
++++ b/drivers/ufs/host/ufs-mediatek.c
+@@ -18,7 +18,8 @@
+ #include <linux/phy/phy.h>
+ #include <linux/platform_device.h>
+ #include <linux/regulator/consumer.h>
+-#include <linux/reset.h>
++#include <linux/reset.h>
++#include <linux/soc/mediatek/pissarro-boot.h>
+ 
+ #include <ufs/ufshcd.h>
+ #include "ufshcd-pltfrm.h"
+@@ -2411,8 +2412,13 @@
+ 	struct ufs_hba *hba;
+ 	struct ufs_mtk_host *host;
+ 
+-	reset_node = of_find_compatible_node(NULL, NULL,
+-					     "ti,syscon-reset");
++	if (IS_ENABLED(CONFIG_MT6877_BOOTINFO) && pissarro_ram_only()) {
++		dev_info(dev, "Pissarro RAM-only: UFS probe blocked\n");
++		return -ENODEV;
++	}
++
++	reset_node = of_find_compatible_node(NULL, NULL,
++					     "ti,syscon-reset");
+ 	if (!reset_node) {
+ 		dev_notice(dev, "find ti,syscon-reset fail\n");
+ 		goto skip_reset;
+--- a/drivers/ufs/host/ufshcd-pci.c
++++ b/drivers/ufs/host/ufshcd-pci.c
+@@ -19,7 +19,8 @@
+ #include <linux/debugfs.h>
+ #include <linux/uuid.h>
+ #include <linux/acpi.h>
+-#include <linux/gpio/consumer.h>
++#include <linux/gpio/consumer.h>
++#include <linux/soc/mediatek/pissarro-boot.h>
+ 
+ #define MAX_SUPP_MAC 64
+ 
+@@ -691,9 +692,14 @@
+ 	void __iomem *mmio_base;
+ 	int err;
+ 
+-	err = pcim_enable_device(pdev);
+-	if (err) {
+-		dev_err(&pdev->dev, "pcim_enable_device failed\n");
++	if (IS_ENABLED(CONFIG_MT6877_BOOTINFO) && pissarro_ram_only()) {
++		dev_info(&pdev->dev, "Pissarro RAM-only: UFS probe blocked\n");
++		return -ENODEV;
++	}
++
++	err = pcim_enable_device(pdev);
++	if (err) {
++		dev_err(&pdev->dev, "pcim_enable_device failed\n");
+ 		return err;
+ 	}
+ 

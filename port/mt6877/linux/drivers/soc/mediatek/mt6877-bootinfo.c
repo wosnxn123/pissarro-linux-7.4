@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6877 LK tag and the userspace portion of MediaTek's bootprof ABI. */
 #include <linux/device.h>
+#include <linux/export.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/ktime.h>
@@ -11,8 +12,36 @@
 #include <linux/sched.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/soc/mediatek/pissarro-boot.h>
 #include <linux/uaccess.h>
 #include <linux/unaligned.h>
+
+/* The tester must not rely on PID 1 to stop an already-running storage
+ * driver. Either LK input selects isolation; neither can cancel the other.
+ * Latch the DT property before uTOS detection and bus registration.
+ */
+static bool ram_only __ro_after_init;
+
+static int __init ram_only_cmdline(char *arg)
+{
+	ram_only = true;
+	return 0;
+}
+early_param("pissarro.ram_only", ram_only_cmdline);
+
+static int __init ram_only_tree(void)
+{
+	if (of_root && of_property_present(of_root, "xiaomi,ram-probe"))
+		ram_only = true;
+	return 0;
+}
+early_initcall(ram_only_tree);
+
+bool pissarro_ram_only(void)
+{
+	return ram_only;
+}
+EXPORT_SYMBOL_GPL(pissarro_ram_only);
 
 static u32 boot_mode __ro_after_init;
 static u32 boot_type __ro_after_init;

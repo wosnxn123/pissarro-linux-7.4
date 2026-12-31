@@ -15,6 +15,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/soc/mediatek/pissarro-boot.h>
 #include <linux/uaccess.h>
 #include <linux/unaligned.h>
 #include <pissarro_utos.h>
@@ -49,7 +50,8 @@ static int __init utos_detect(void)
 	const u8 *tag;
 	int len;
 
-	if (!type_matches || !of_machine_is_compatible("xiaomi,pissarro") ||
+	if ((IS_ENABLED(CONFIG_MT6877_BOOTINFO) && pissarro_ram_only()) ||
+	    !type_matches || !of_machine_is_compatible("xiaomi,pissarro") ||
 	    !of_machine_is_compatible("mediatek,mt6877"))
 		return 0;
 	tag = of_get_property(of_chosen, "atag,boot", &len);

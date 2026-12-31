@@ -11,6 +11,7 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/sizes.h>
+#include <linux/soc/mediatek/pissarro-boot.h>
 #include <linux/sysfs.h>
 #include <linux/unaligned.h>
 
@@ -256,7 +257,7 @@ static int __init mt6877_md1_init(void)
 	int len, err;
 	const u8 *info = of_get_property(of_chosen, "ccci,modem_info_v2", &len);
 
-	if (!info)
+	if (!info || (IS_ENABLED(CONFIG_MT6877_BOOTINFO) && pissarro_ram_only()))
 		return 0;
 	lk_status = md1_handoff(info, len);
 	ccci = kobject_create_and_add("ccci", kernel_kobj);
