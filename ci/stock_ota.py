@@ -7,6 +7,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import re
 from shutil import copyfileobj
 from struct import pack, unpack_from
 import subprocess
@@ -129,6 +130,23 @@ def blank_ext4(root, disk, name, size):
     image.unlink()
 
 
+def check_ufs_fstab(disk, vendor):
+    # 同一 OTA 还带有 eMMC 版 fstab，不能拿它的普通 v2 策略测试 UFS。
+    disk.seek(vendor + 17628 * UFS_SECTOR)
+    block = disk.read(UFS_SECTOR)
+    if not block.startswith(b'# 1 "vendor/mediatek/proprietary/hardware/fstab/mt6877/fstab.in.mt6877"'):
+        raise ValueError("unexpected UFS fstab extent")
+    entries = [line.split() for line in block.splitlines() if line.startswith(b"/dev/block/by-name/userdata ")]
+    options = re.search(rb'^#define DATA_OPTIONS "([^"]+)"$', Path("ci/storage.c").read_bytes(), re.M)
+    if not options or entries != [[b"/dev/block/by-name/userdata", b"/data", b"f2fs",
+                                   b"noatime,nosuid,nodev," + options[1],
+                                   b"wait,check,formattable,quota,reservedsize=128m,latemount,resize,checkpoint=fs,"
+                                   b"fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,"
+                                   b"keydirectory=/metadata/vold/metadata_encryption,fsverity"]]:
+        raise ValueError("synthetic userdata test does not match the Xiaomi UFS fstab")
+    print("Xiaomi UFS fstab: F2FS options, v2+inlinecrypt_optimized, checkpoint and fsverity verified")
+
+
 def check_radio(disk, vendor):
     # Only copy allocated extents of pinned vendor inodes 2577 and 2576.
     # MCU logical blocks [13, 32) and [34, EOF) are holes; physical block
@@ -188,7 +206,7 @@ def prepare(root):
     table = f"label: gpt\nunit: sectors\nsector-size: {UFS_SECTOR}\n\n"
     start = MIB
     gpt = {}
-    for name in sorted(layout, key=numbers.get):
+    for name in sorted(layout, key=numbers.__getitem__):
         size = layout[name]
         if size % UFS_SECTOR:
             raise ValueError(f"unaligned UFS extent: {name}")
@@ -226,6 +244,7 @@ def prepare(root):
             base = gpt["super"] + relative[name] if name in LOGICAL else gpt[name + "_a"]
             position = 0
             previous = None
+            data = None
             for op in parts[name].operations:
                 extent, = op.dst_extents
                 if extent.start_block * 4096 != position:
@@ -234,12 +253,12 @@ def prepare(root):
                         op.data_sha256_hash.hex(), op.type, extent.num_blocks * 4096)
                 if name in PHYSICAL:
                     # The boot partition contains many identical compressed padding blocks.
-                    if previous != spec[1:]:
+                    if data is None or previous != spec[1:]:
                         data = chunk(*spec)
                         previous = spec[1:]
                     disk.seek(base + position)
                     disk.write(data)
-                elif (name == "vendor" and extent.start_block // 512 in (348, 350, 351)) or str(spec[0]) in hints:
+                elif (name == "vendor" and extent.start_block // 512 in (34, 348, 350, 351)) or str(spec[0]) in hints:
                     prefetch.append((base + position, spec))
                 else:
                     deferred.append((base + position, spec))
@@ -253,6 +272,7 @@ def prepare(root):
             check_md1(root, md1_tail)
             for request in pending:
                 request.result()
+        check_ufs_fstab(disk, gpt["super"] + relative["vendor"])
         check_radio(disk, gpt["super"] + relative["vendor"])
         check_boot_images(root, disk, gpt["boot_a"], parts["boot"])
 

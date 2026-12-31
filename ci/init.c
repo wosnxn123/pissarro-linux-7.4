@@ -652,6 +652,15 @@ int main(void)
 	    mount("selinuxfs", "/selinux", "selinuxfs", 0, NULL) < 0 ||
 	    mount("configfs", "/config", "configfs", 0, NULL) < 0)
 		fail("Android filesystems");
+	if (getenv("CI_REOPEN")) {
+		check_program("/storage");
+		if (umount("/data"))
+			fail("cold boot unmount");
+		puts("PASS: independent UFS cold boot");
+		tcdrain(STDOUT_FILENO);
+		reboot(RB_POWER_OFF);
+		return 1;
+	}
 	check_binder("/dev/binderfs/binder");
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");

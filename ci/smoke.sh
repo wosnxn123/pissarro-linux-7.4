@@ -120,7 +120,17 @@ for kernel in dist/Image-lk.gz work/aligned; do
     # Test an LK alarm boot from UFS and a tag truncated after its header.
     tag=(04000000 01000000)
     extra_args=''
+    initrd=work/ramfs.cpio
     if [[ $kernel == work/aligned ]]; then
+        # 验证阶段临时生成三把随机测试密钥。仅这两个无网络的合成 UFS
+        # 来宾使用，文件在内存盘中且不进入缓存、日志、OTA 或交付物。
+        ephemeral=$(mktemp -d /dev/shm/pissarro-ci.XXXXXXXX)
+        trap 'rm -f "$ephemeral"/{keys,keys.list,ufs.cpio}; rmdir "$ephemeral"' EXIT
+        dd if=/dev/urandom of="$ephemeral/keys" bs=64 count=3 status=none
+        printf 'file /ufs-test-keys %s/keys 400 0 0\n' "$ephemeral" > "$ephemeral/keys.list"
+        initrd=$ephemeral/ufs.cpio
+        cp work/ramfs.cpio "$initrd"
+        work/out/scripts/gen_init_cpio "$ephemeral/keys.list" >> "$initrd"
         tag+=(07000000 02000000)
         extra_args='androidboot.tee_type=2 CI_UFS=1'
         # Only the partition numbers come from Pissarro. Never use a host
@@ -159,12 +169,22 @@ EOF
     fi
     fdtput -p -t x work/smoke.dtb /chosen atag,boot "${tag[@]}"
     timeout 150 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 1536 -smp 2 \
-        -nographic -no-reboot -nic none -kernel "$kernel" -initrd work/ramfs.cpio -dtb work/smoke.dtb \
+        -nographic -no-reboot -nic none -kernel "$kernel" -initrd "$initrd" -dtb work/smoke.dtb \
         -device virtio-rng-device \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \
         "${disks[@]}" -append "console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007 $extra_args" | tee "$log"
     if [[ $kernel == work/aligned ]]; then
         grep -F 'UFS: LU2 metadata #13 and userdata #74, 4096-byte sectors and BFQ verified' "$log"
+        grep -F 'F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount' "$log"
+        # 换回另一种 LK 入口启动全新虚拟机。只接回三块 LU，不提供文件系统模板。
+        cold=work/logs/ufs-cold.log
+        timeout 60 qemu-system-aarch64 -machine virt,gic-version=3 -cpu "$QEMU_CPU" -m 1536 -smp 2 \
+            -nographic -no-reboot -nic none -kernel dist/Image-lk.gz -initrd "$initrd" -dtb work/smoke.dtb \
+            -device virtio-rng-device "${disks[@]}" \
+            -append "console=ttyAMA0 panic=1 oops=panic $extra_args CI_REOPEN=1" | tee "$cold"
+        grep -F 'UFS cold boot: dm-default-key, DE before CE, encrypted casefold media, project ID and fs-verity passed' "$cold"
+        grep -F 'PASS: independent UFS cold boot' "$cold"
+        if grep -E 'Kernel panic|WARNING: |BUG: |Oops:|EXT4-fs error|F2FS-fs .*corrupt' "$cold"; then exit 1; fi
         sha256sum -c work/other-lus.sha256
         for block in 16383 81920; do
             cmp -n 4096 work/ufs.guard work/lu2.raw 0 "$((block * 4096))"

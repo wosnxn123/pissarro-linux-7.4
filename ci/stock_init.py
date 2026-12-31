@@ -27,7 +27,8 @@ class StockBoot:
         self.verified = set()
         self.missing = {"/" + name if name != "mi_ext" else "/mnt/vendor/mi_ext" for name in LOGICAL}
         self.managers = {"servicemanager", "hwservicemanager", "vndservicemanager"}
-        self.exec_pending = {"/vendor/bin/chipinfo", "/system/bin/fsverity_init --load-verified-keys"}
+        self.exec_pending = {"/vendor/bin/chipinfo", "/system/bin/fsverity_init --load-verified-keys",
+                             "/system/bin/vdc checkpoint markBootAttempt"}
         self.contexts = {"binder", "hwbinder", "vndbinder"}
         self.early = set(EARLY_EXT4.values())
         self.overlays = {"/product/app", "/product/lib64", "/system/framework", "/system/lib64"}
@@ -165,6 +166,7 @@ def boot(root, uri=None):
     with log.open("w") as output, subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as vm:
         try:
+            assert vm.stdout is not None
             for line in vm.stdout:
                 print(line, end="")
                 output.write(line)
@@ -198,7 +200,8 @@ def boot(root, uri=None):
                     if stock.accept(line) and started:
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
                               "second-stage init, ueventd coldboot, three registered Binder context managers, "
-                              "chipinfo and fsverity_init exited 0, Xiaomi overlays, five vendor ext4 mounts, "
+                              "chipinfo, vdc checkpoint markBootAttempt and fsverity_init exited 0, "
+                              "Xiaomi overlays, five vendor ext4 mounts, "
                               "ZRAM swap, rescue and the late-fs "
                               "vdc mountFstab request for LU2 #74 (no Keymaster or /data unlock).")
                         return
