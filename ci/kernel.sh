@@ -108,8 +108,44 @@ for symbol in mtk_wcn_wlan_gen4_init mtk_wcn_wmt_wifi_init mtk_wcn_gpsdl_drv_ini
     grep -E " [Tt] $symbol\$" "$out/System.map"
 done
 make_kernel M="$PWD/ci/scanout" MO="$PWD/work/scanout" modules
-ccache --show-stats
 cp "$out/arch/arm64/boot/Image.gz" dist/
 cp "$out/.config" dist/kernel.config
 cp "$out/include/config/kernel.release" dist/
 grep -E '^7\.4(\.0)?-pissarro$' dist/kernel.release
+
+# LK supplies *both* bootargs and the final FDT. Even if it replaces both,
+# a diagnostic kernel must not be able to bring up the phone's storage.
+# Use a separate output tree, release and module ABI. Never reconfigure the
+# kernel used by the Xiaomi ramdisk. Keep PCI for the unbound UFS guest test.
+out="$PWD/work/ram-out"
+mkdir -p "$out"
+cp dist/kernel.config "$out/.config"
+exclude=(SCSI BLK_DEV_SD SCSI_UFSHCD PHY_MTK_UFS MMC MTD BLK_DEV_NVME ATA USB_STORAGE
+         RPMB TEE MICROTRUST_TEE_SUPPORT MT6877_FINGERPRINT MT6877_MD1_HANDOFF
+         MT6877_CONNECTIVITY ARM_MT6877_CPUFREQ HW_RANDOM_MTK
+         MALI_BIFROST DRM SOUND MEDIA_SUPPORT TOUCHSCREEN_GOODIX_GT9896 INPUT_AW8697_HAPTIC_K16
+         NFC_PN553_DEVICES MT6877_IRTX ANDROID_BINDER_IPC_RUST RUST
+         MD EXT4_FS F2FS_FS EROFS_FS OVERLAY_FS
+         USB_CONFIGFS_{SERIAL,NCM,RNDIS,MASS_STORAGE,F_MTP,F_ACC,F_FS,F_HID,F_MIDI,F_AUDIO_SRC,F_UAC2})
+opts=()
+for name in "${exclude[@]}"; do opts+=(-d "$name"); done
+work/linux/scripts/config --file "$out/.config" --set-str LOCALVERSION '-pissarro-ram' "${opts[@]}"
+make_kernel olddefconfig
+cp "$out/.config" work/logs/ram-only.config
+for name in "${exclude[@]}" SCSI_UFS_MEDIATEK SCSI_UFSHCD_PCI USB_F_MASS_STORAGE U_SERIAL_CONSOLE; do
+    if grep -E "^CONFIG_$name=(y|m)$" "$out/.config"; then
+        echo "::error::Forbidden driver in RAM-only kernel: $name"
+        exit 1
+    fi
+done
+for name in ARM64_4K_PAGES ARCH_MEDIATEK PINCTRL_MT6877 COMMON_CLK_MT6877 MTK_PMIC_WRAP \
+    MFD_MT6397 REGULATOR_MT6359 MFD_MT6360 REGULATOR_MT6360 I2C_MT65XX CHARGER_MT6360 \
+    MT6877_LVTS_THERMAL MT6877_PMIC_THERMAL PISSARRO_CHARGER_THERMAL MEDIATEK_WATCHDOG \
+    PISSARRO_XMUSB350 PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_ACM USB_F_ACM OF_KOBJ \
+    PCI_HOST_GENERIC VIRTIO_BLK BLK_DEV_INITRD RD_GZIP; do
+    grep -qx "CONFIG_$name=y" "$out/.config" || { echo "::error::Missing RAM-only dependency: $name"; exit 1; }
+done
+grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
+make_kernel Image modules
+grep -E '^7\.4(\.0)?-pissarro-ram$' "$out/include/config/kernel.release"
+ccache --show-stats

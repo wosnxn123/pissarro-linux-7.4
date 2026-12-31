@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from dt_table import PAGE, PROBE_ARGS, STOCK_ARGS, check_digest, unpack
+from dt_table import PAGE, PROBE, PROBE_ARGS, STOCK_ARGS, check_digest, unpack
 from ram import check_layouts, layout
 from unpack_bootimg import unpack_boot_image
 
@@ -34,8 +34,6 @@ def check_boot_images(root, disk, start, partition):
     # In particular, do not derive the boot header's OS field from the
     # Android release: the Xiaomi Android 13 OTA still encodes 12.0.0 here.
     args = info.format_mkbootimg_argument()
-    kernel = Path("dist/Image-lk.gz")
-    args[args.index("--kernel") + 1] = kernel
     payload = root / "unsigned-payload"
     extracted = root / "repacked"
     tables = sorted(Path("dist").glob("*-base.dtb.table"))
@@ -48,10 +46,11 @@ def check_boot_images(root, disk, start, partition):
             raise ValueError(f"RAM probe changed the {source} LK memory layout")
     # Repack the isolated diagnostic pair first. The final unpacked files
     # below must still be the untouched Xiaomi ramdisk for stock_init.py.
-    probe = Path("dist/ram-probe")
-    for table in [probe / "ram-probe-base.dtb.table", *tables]:
-        diagnostic = table.parent == probe
-        ramdisk = probe / "initramfs.cpio.gz" if diagnostic else stock / "ramdisk"
+    for table in [PROBE / "ram-probe-base.dtb.table", *tables]:
+        diagnostic = table.parent == PROBE
+        kernel = table.parent / "Image-lk.gz"
+        ramdisk = PROBE / "initramfs.cpio.gz" if diagnostic else stock / "ramdisk"
+        args[args.index("--kernel") + 1] = kernel
         args[args.index("--ramdisk") + 1] = ramdisk
         args[args.index("--dtb") + 1] = table
         cmdline = PROBE_ARGS if diagnostic else STOCK_ARGS

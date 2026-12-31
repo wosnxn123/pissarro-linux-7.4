@@ -2,26 +2,29 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]] || exit 1
-image=work/out/arch/arm64/boot/Image
 word() { od -An -tu8 -j "$2" -N 8 "$1" | tr -d ' '; }
-size=$(word "$image" 16)
-[[ $(od -An -tx4 -j 56 -N 4 "$image" | tr -d ' ') == 644d5241 ]]
-[[ $(word "$image" 8) == 0 && $(( $(word "$image" 24) & 7 )) == 2 ]]
-(( size >= $(stat -c %s "$image") ))
-# LK passes the device tree at tags_addr on the v2 Pissarro boot image.
-(( 0x40200000 + size <= 0x47c80000 ))
-aarch64-linux-gnu-gcc -DKERNEL_SIZE="$size" -c port/mt6877/lk-entry.S -o work/lk.o
-aarch64-linux-gnu-ld -Ttext=0 -o work/lk.elf work/lk.o
-aarch64-linux-gnu-objcopy -O binary -j .text work/lk.elf work/lk
-cmp -n "$(stat -c %s "$image")" "$image" work/lk 0 $((0x180000))
-gzip -n -c work/lk > dist/Image-lk.gz
+wrap_lk() {
+    local image=$1 output=$2 aligned=$3 size bytes
+    size=$(word "$image" 16)
+    bytes=$(stat -c %s "$image")
+    [[ $(od -An -tx4 -j 56 -N 4 "$image" | tr -d ' ') == 644d5241 ]]
+    [[ $(word "$image" 8) == 0 && $(( $(word "$image" 24) & 7 )) == 2 ]]
+    # Both variants must end below LK's tags_addr in the v2 boot envelope.
+    (( size >= bytes && 0x40200000 + size <= 0x47c80000 ))
+    aarch64-linux-gnu-gcc -DKERNEL_SIZE="$size" -DKERNEL_IMAGE="\"$image\"" \
+        -c port/mt6877/lk-entry.S -o work/lk.o
+    aarch64-linux-gnu-ld -Ttext=0 -o work/lk.elf work/lk.o
+    aarch64-linux-gnu-objcopy -O binary -j .text work/lk.elf "$aligned"
+    cmp -n "$bytes" "$image" "$aligned" 0 $((0x180000))
+    gzip -n -c "$aligned" > "$output/Image-lk.gz"
 
-# QEMU interprets text_offset, adding 2 MiB when necessary to leave room
-# for its firmware. Emulate the other LK entry by loading the *same* code
-# at an aligned base and branching directly to the second entry point.
-cp work/lk work/aligned
-printf '\x00\x00\x02\x14' | dd of=work/aligned conv=notrunc status=none
-printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of=work/aligned bs=1 seek=8 conv=notrunc status=none
+    # Simulate LK's other placement in QEMU by branching to the second
+    # entry point. Only the uncompressed VM input gets these two edits.
+    printf '\x00\x00\x02\x14' | dd of="$aligned" conv=notrunc status=none
+    printf '\x00\x00\x00\x00\x00\x00\x00\x00' | dd of="$aligned" bs=1 seek=8 conv=notrunc status=none
+}
+wrap_lk work/out/arch/arm64/boot/Image dist work/aligned
+wrap_lk work/ram-out/arch/arm64/boot/Image work/ram-only-parts work/ram-aligned
 
 # Use the shared wire layout and independent Rely AP frequency/voltage data.
 aarch64-linux-gnu-gcc -Wall -Wextra -Werror -O2 -static -Iwork/include -Iwork/linux/drivers/cpufreq \
@@ -235,4 +238,4 @@ EOF
 done
 bash ci/ram-probe.sh
 sha256sum -c work/other-lus.sha256
-(cd dist && sha256sum Image*.gz *.dtb *.dtbo *.dtb.table ram-probe/* kernel.config kernel.release sources > SHA256SUMS)
+(cd dist && sha256sum Image*.gz *.dtb *.dtbo *.dtb.table kernel.config kernel.release sources > SHA256SUMS)

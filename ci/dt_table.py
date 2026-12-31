@@ -12,6 +12,7 @@ FDT = struct.Struct(">II")
 PAGE = 2048
 STOCK_ARGS = "bootopt=64S3,32N2,64N2 buildvariant=user"
 PROBE_ARGS = STOCK_ARGS + " pissarro.ram_only"
+PROBE = Path("work/ram-only-parts")
 
 
 def table_header(size):
@@ -56,10 +57,9 @@ def main():
         (Path("work") / base.name).write_bytes(extracted)
 
     # Keep the probe pair out of the four stock Android boot choices.
-    probe = Path("dist/ram-probe")
-    probe.mkdir(exist_ok=True)
+    PROBE.mkdir(exist_ok=True)
     fdt = Path("work/ram-probe-base.dtb").read_bytes()
-    table = probe / "ram-probe-base.dtb.table"
+    table = PROBE / "ram-probe-base.dtb.table"
     table.write_bytes(table_header(len(fdt)) + fdt)
     if unpack(table.read_bytes()) != fdt:
         raise ValueError("RAM probe DT table round trip failed")

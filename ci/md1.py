@@ -4,7 +4,7 @@ import os
 from struct import pack, unpack_from
 import subprocess
 
-from dt_table import check_digest
+from dt_table import PROBE, check_digest
 
 
 # The mblocks are local to virt. The only bytes taken from the modem image
@@ -79,7 +79,7 @@ def check_md1(root, tail):
                          ("table error", 5), ("empty table", 5), ("unknown type", 9), ("no C2K", 1),
                          ("type mismatch", 9), ("opt out", 17), ("negative option", 17), ("opt in", 1),
                          ("ignore option", 1), ("no option", 1), ("short option", 1),
-                         ("RAM only", None), ("wrong owner", 9)):
+                         ("RAM only", None), ("unmarked diagnostic", None), ("wrong owner", 9)):
         data, count = tag_area(header, case)
         area.write_bytes(data)
         if case == "wrong owner":
@@ -94,8 +94,9 @@ def check_md1(root, tail):
         result = "absent" if status is None else f"{status:08x}"
         cap = 13 if case == "no C2K" else 14 if status in (1, 17) else 0
         extra = "pissarro.ram_only " if case == "RAM only" else ""
+        kernel = PROBE / "Image-lk.gz" if case == "unmarked diagnostic" else "dist/Image-lk.gz"
         cmd = [*base, "-machine", "virt,gic-version=3", "-serial", "stdio", "-no-reboot",
-               "-dtb", dtb, "-kernel", "dist/Image-lk.gz", "-initrd", "work/md1.cpio",
+               "-dtb", dtb, "-kernel", kernel, "-initrd", "work/md1.cpio",
                "-device", f"loader,file={area},addr={TAGS:#x},force-raw=on",
                "-append", f"console=ttyAMA0 panic=1 panic_on_warn=1 oops=panic {extra}rdinit=/md1 -- {result} {cap}"]
         log = subprocess.check_output(cmd, timeout=25, text=True, errors="replace")

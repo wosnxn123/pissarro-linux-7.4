@@ -65,6 +65,6 @@ image_bytes:
 	b	entry
 	.org	0x180000
 image:
-	.incbin "work/out/arch/arm64/boot/Image"
+	.incbin KERNEL_IMAGE
 	.balign 16
 image_end:
