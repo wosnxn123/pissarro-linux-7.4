@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Verify the packaged PID 1. Never give virt the phone's MMIO or firmware."""
+import os
+from pathlib import Path
+import subprocess
+
+
+if os.environ.get("GITHUB_ACTIONS") != "true":
+    raise SystemExit("Use GitHub Actions")
+
+base = ["qemu-system-aarch64", "-cpu", os.environ["QEMU_CPU"], "-smp", "2", "-m", "1024",
+        "-monitor", "none", "-display", "none", "-nic", "none"]
+virt = Path("work/probe-virt.dtb")
+profile = Path("work/ram-probe-stock.dtb")
+subprocess.run([*base, "-machine", f"virt,gic-version=3,dumpdtb={virt}"], check=True)
+
+
+def put(node, prop, *args):
+    subprocess.run(["fdtput", "-p", "-t", "s", virt, node, prop, *args], check=True)
+
+
+def boot(label, expected, *, kernel="dist/Image-lk.gz", host=False, disk=False):
+    initrd = "work/probe-vm.gz" if host else "dist/ram-probe/initramfs.cpio.gz"
+    cmd = [*base, "-machine", "virt,gic-version=3", "-no-reboot", "-serial", "stdio",
+           "-dtb", virt, "-kernel", kernel, "-initrd", initrd, "-append",
+           "console=ttyAMA0 panic=1 panic_on_warn=1 oops=panic" + (" rdinit=/host" if host else "")]
+    if disk:
+        cmd += ["-drive", "file=work/metadata.raw,if=none,id=guard,format=raw,readonly=on",
+                "-device", "virtio-blk-device,drive=guard"]
+    found = False
+    with (Path("work/logs") / f"probe-{label}.log").open("w") as log, subprocess.Popen(
+            ["timeout", "30", *cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace") as vm:
+        try:
+            for line in vm.stdout:
+                log.write(line)
+                if any(err in line for err in ("WARNING: ", "Kernel panic", "Oops:", "BUG: ")):
+                    raise RuntimeError(line.strip())
+                if "pissarro-probe:" in line or "USB host " in line:
+                    print(line.strip())
+                if expected in line:
+                    found = True
+                    if not host:
+                        break  # refusals deliberately stay in RAM without rebooting
+            if not found or (host and vm.wait()):
+                raise RuntimeError(f"RAM probe {label}: missing {expected} or VM failure")
+        finally:
+            vm.terminate()
+    print(f"RAM probe {label}: {expected}")
+
+
+boot("wrong-tree", "refused: not the RAM probe tree")
+# Only the isolation properties are copied, not the real controller addresses.
+put("/", "xiaomi,ram-probe")
+ufs = "/ufshci@11270000"
+for node in (ufs, "/msdc@11230000", "/msdc@11240000"):
+    status = subprocess.check_output(["fdtget", "-t", "s", profile, node, "status"], text=True).strip()
+    put(node, "status", status)
+boot("drive", "refused: block device present", disk=True)
+for label, kernel in (("lk", "dist/Image-lk.gz"), ("aligned", "work/aligned")):
+    boot(label, "PASS: ACM-only RAM probe, PID 1, two live heartbeats and no echo", kernel=kernel, host=True)
+put(ufs, "status", "okay")
+boot("enabled", "refused: controller not disabled")
+put(ufs, "status", "disabled")
+put(ufs, "compatible", "mediatek,mt6877-ufshci")
+boot("matched", "refused: controller still has a driver match")
+put("/aliases", "bootdevice", ufs)
+boot("alias", "refused: bootdevice alias")

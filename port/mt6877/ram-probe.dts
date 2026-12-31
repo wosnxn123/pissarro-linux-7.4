@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Separate, headless LK base for the diagnostic initramfs, never Android.
+ * Preserve the vendor paths, labels and all LK memory requests. Remove the
+ * storage controller matches as well as disabling them: an overlay which
+ * merely changes status must not be able to start the UFS link.
+ */
+#include "pissarro.dts"
+
+/ {
+	xiaomi,ram-probe;
+	aliases { /delete-property/ bootdevice; };
+};
+
+&ufshci { status = "disabled"; /delete-property/ compatible; };
+&msdc0 { status = "disabled"; /delete-property/ compatible; };
+&msdc1 { status = "disabled"; /delete-property/ compatible; };
+&{/ufs_mphy@11fa0000} { status = "disabled"; };
+&{/utos} { status = "disabled"; };
+
+/* Keep the PMIC, keys, watchdog, thermals and peripheral USB. Do not
+ * start the radio, HALs, amplifier path, panel or peripheral firmware.
+ * The installed DTBO sets i2c3 and i2c7 back to okay; disable clients.
+ */
+&mt6635_therm { status = "disabled"; };
+&consys { status = "disabled"; };
+&btif { status = "disabled"; };
+&spi5 { status = "disabled"; };
+&mali { status = "disabled"; };
+&afe { status = "disabled"; };
+&sound { status = "disabled"; };
+&pissarro_accdet { status = "disabled"; };
+&{/pwm@10048000} { status = "disabled"; };
+&{/i2c0@11e00000/i2c-bus/touchscreen@5d} { status = "disabled"; };
+&{/i2c3@11cb0000/i2c-bus/nxp@28} { status = "disabled"; };
+&{/i2c7@11d01000/i2c-bus/haptic@5a} { status = "disabled"; };

@@ -223,4 +223,5 @@ EOF
     grep -F 'PASS: Pissarro kernel VM smoke' "$log"
     if grep -E 'Kernel panic|WARNING: |BUG: |Oops:' "$log"; then exit 1; fi
 done
-(cd dist && sha256sum Image*.gz *.dtb *.dtbo *.dtb.table kernel.config kernel.release sources > SHA256SUMS)
+bash ci/ram-probe.sh
+(cd dist && sha256sum Image*.gz *.dtb *.dtbo *.dtb.table ram-probe/* kernel.config kernel.release sources > SHA256SUMS)

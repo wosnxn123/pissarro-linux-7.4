@@ -26,6 +26,7 @@ compile_tree() {
 compile_tree "$dts/mediatek/pissarro.dts" dist/pissarro.dtbo
 boards=(pissarro pissarro-k16-lk pissarro-k16-38-0c-0a pissarro-k16-38-0e-0b)
 compile_tree port/mt6877/pissarro.dts dist/pissarro-base.dtb
+compile_tree port/mt6877/ram-probe.dts work/ram-probe-base.dtb
 compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-lk-base.dtb -DPISSARRO_PANEL_LK
 compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0c-0a-base.dtb -DPISSARRO_PANEL_K16_38_0C_0A
 compile_tree port/mt6877/pissarro.dts dist/pissarro-k16-38-0e-0b-base.dtb -DPISSARRO_PANEL_K16_38_0E_0B
@@ -411,4 +412,31 @@ for board in "${boards[@]}"; do
     check_clients "$board" "dist/$board.dtb"
     check_clients "$board" "work/$board-stock.dtb"
     echo "$board: LK table + Rely and stock OS1.0.24.0.TKTCNXM overlays verified"
+done
+
+# An LK overlay is applied after our base. Check both complete merges,
+# especially the adapters which Xiaomi's DTBO explicitly re-enables.
+for source in rely stock; do
+    overlay=dist/pissarro.dtbo
+    if [[ $source == stock ]]; then overlay=work/stock.dtbo; fi
+    tree="work/ram-probe-$source.dtb"
+    fdtoverlay -i work/ram-probe-base.dtb -o "$tree" "$overlay"
+    board="RAM-only $source"
+    expect x / xiaomi,ram-probe ''
+    expect s /mtu3_0@11201000 status okay
+    expect s /mtu3_0@11201000 linux,udc-name musb-hdrc
+    expect s /mtu3_0@11201000 dr_mode peripheral
+    expect s /i2c5@11d00000/i2c-bus/pmic@34/charger status okay
+    if fdtget "$tree" /aliases bootdevice &>/dev/null; then exit 1; fi
+    for host in ufshci@11270000 msdc@11230000 msdc@11240000; do
+        if fdtget "$tree" "/$host" compatible &>/dev/null; then exit 1; fi
+    done
+    for node in ufshci@11270000 msdc@11230000 msdc@11240000 ufs_mphy@11fa0000 utos \
+                mt6635@18007038 consys@18000000 btif@1100c000 spi5@11019000 mali@13000000 \
+                mt6877-afe-pcm@11210000 sound pwm@10048000 i2c0@11e00000/i2c-bus/touchscreen@5d \
+                i2c3@11cb0000/i2c-bus/nxp@28 i2c7@11d01000/i2c-bus/haptic@5a; do
+        expect s "/$node" status disabled
+    done
+    check_clients pissarro "$tree"
+    echo "$board: no UFS, MSDC, uTOS, display or radio driver activation; USB peripheral retained"
 done

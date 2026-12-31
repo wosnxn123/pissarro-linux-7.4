@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from dt_table import PAGE, check_digest, unpack
-from ram import check_layouts
+from ram import check_layouts, layout
 from unpack_bootimg import unpack_boot_image
 
 
@@ -40,7 +40,17 @@ def check_boot_images(root, disk, start, partition):
     if len(tables) != 4:
         raise ValueError("expected headless, LK-selected and two fixed K16 base tables")
     check_layouts(base, tables)
-    for table in tables:
+    headless = layout("dist/pissarro.dtb")
+    for source in ("stock", "rely"):
+        if layout(f"work/ram-probe-{source}.dtb") != headless:
+            raise ValueError(f"RAM probe changed the {source} LK memory layout")
+    # Repack the isolated diagnostic pair first. The final unpacked files
+    # below must still be the untouched Xiaomi ramdisk for stock_init.py.
+    probe = Path("dist/ram-probe")
+    for table in [probe / "ram-probe-base.dtb.table", *tables]:
+        diagnostic = table.parent == probe
+        ramdisk = probe / "initramfs.cpio.gz" if diagnostic else stock / "ramdisk"
+        args[args.index("--ramdisk") + 1] = ramdisk
         args[args.index("--dtb") + 1] = table
         subprocess.run([sys.executable, "work/mkbootimg.py", *args, "--output", payload], check=True)
         used = payload.stat().st_size
@@ -48,13 +58,16 @@ def check_boot_images(root, disk, start, partition):
             raise ValueError(f"{table}: bad page alignment or insufficient space for AVB")
         with payload.open("rb") as image:
             actual = image.read(PAGE)
-            # Only kernel size, component ID and DT table size can change.
-            for lo, hi in ((0, 8), (12, 576), (608, 1648), (1652, PAGE)):
+            # Only kernel size, component ID, DT table size and (for the
+            # diagnostic payload alone) ramdisk size may differ.
+            if diagnostic and int.from_bytes(actual[16:20], "little") != ramdisk.stat().st_size:
+                raise ValueError("wrong probe ramdisk size")
+            for lo, hi in ((0, 8), (12, 16), (20 if diagnostic else 16, 576), (608, 1648), (1652, PAGE)):
                 if actual[lo:hi] != original[lo:hi]:
                     raise ValueError(f"{table}: stock header changed inside {lo}:{hi}")
             image.seek(0)
             unpack_boot_image(image, extracted)
-        for name, source in (("kernel", kernel), ("ramdisk", stock / "ramdisk"), ("dtb", table)):
+        for name, source in (("kernel", kernel), ("ramdisk", ramdisk), ("dtb", table)):
             subprocess.run(["cmp", source, extracted / name], check=True)
         print(f"{table.name}: AOSP boot v2 round trip passed ({used} bytes, unsigned)")
     payload.unlink()

@@ -79,10 +79,10 @@ jobs:
       - name: Configure and build ARM64 kernel
         id: kernel
         run: bash ci/kernel.sh
-      - name: Test CMA, reset, LK entries, M4U, encrypted virtio and multi-LU UFS GPT, 32/64-bit HWC and PCM
+      - name: Test CMA, reset, LK entries, M4U, encrypted storage, HWC, PCM and the isolated USB RAM probe
         run: bash ci/boot.sh
       - name: Check LK MD1 handoff, Xiaomi radio firmware, boot v2, AVB, mounts, SELinux, ueventd, Binder and ZRAM
-        if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/Image-lk.gz') != '' }}
+        if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('dist/ram-probe/initramfs.cpio.gz') != '' }}
         timeout-minutes: 17
         run: |
           set -o pipefail

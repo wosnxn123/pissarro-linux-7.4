@@ -8,7 +8,7 @@
 #include <sys/sysmacros.h>
 
 /* The stock system uses ueventd on tmpfs, not the kernel devtmpfs daemon.
- * The isolated smoke initramfs needs only these explicitly named devices.
+ * The isolated initramfs programs need only explicitly named devices.
  */
 static int device_node(const char *dev_attr, const char *path, mode_t type)
 {

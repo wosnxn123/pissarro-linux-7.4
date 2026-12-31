@@ -53,6 +53,15 @@ def main():
             raise ValueError(f"{base}: failed DT table round trip")
         (Path("work") / base.name).write_bytes(extracted)
 
+    # Keep the probe pair out of the four stock Android boot choices.
+    probe = Path("dist/ram-probe")
+    probe.mkdir(exist_ok=True)
+    fdt = Path("work/ram-probe-base.dtb").read_bytes()
+    table = probe / "ram-probe-base.dtb.table"
+    table.write_bytes(table_header(len(fdt)) + fdt)
+    if unpack(table.read_bytes()) != fdt:
+        raise ValueError("RAM probe DT table round trip failed")
+
 
 if __name__ == "__main__":
     main()
