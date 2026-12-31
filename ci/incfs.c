@@ -119,6 +119,8 @@ static size_t sign_apk(int fd)
 	enable.sig_ptr = PTR(signature);
 	enable.sig_size = load("/other.sig", signature, sizeof(signature));
 	CHECK(ioctl(fd, FS_IOC_ENABLE_VERITY, &enable) == -1 && errno == EKEYREJECTED);
+	flags = FS_VERITY_FL;
+	CHECK(ioctl(fd, FS_IOC_SETFLAGS, &flags) == -1);
 	CHECK(!ioctl(fd, FS_IOC_GETFLAGS, &flags) && !(flags & FS_VERITY_FL));
 	enable.sig_size = load("/incfs.sig", signature, sizeof(signature));
 	CHECK(!ioctl(fd, FS_IOC_ENABLE_VERITY, &enable));
