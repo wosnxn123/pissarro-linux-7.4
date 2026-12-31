@@ -71,6 +71,9 @@ file /uidstats work/uidstats 755 0 0
 file /blkio work/blkio 755 0 0
 file /ram work/ram 755 0 0
 file /network work/network 755 0 0
+file /pci-host-common.ko work/out/drivers/pci/controller/pci-host-common.ko 600 0 0
+file /pci-host-generic.ko work/out/drivers/pci/controller/pci-host-generic.ko 600 0 0
+file /ufshcd-pci.ko work/out/drivers/ufs/host/ufshcd-pci.ko 600 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /drm_shmem_helper.ko work/out/drivers/gpu/drm/drm_shmem_helper.ko 600 0 0
 file /vkms.ko work/out/drivers/gpu/drm/vkms/vkms.ko 600 0 0
@@ -152,10 +155,14 @@ for kernel in dist/Image-lk.gz work/aligned; do
     log="work/logs/boot-${kernel##*/}.log"
     # Test an LK alarm boot from UFS and a tag truncated after its header.
     tag=(04000000 01000000)
-    tee_arg=''
+    extra_args=''
+    userdata=(-device virtio-blk-device,drive=data)
     if [[ $kernel == work/aligned ]]; then
         tag+=(07000000 02000000)
-        tee_arg=androidboot.tee_type=2
+        # The same dm-default-key and fscrypt test over a real UFS stack,
+        # not MT6877 MMIO or the phone's flash. QEMU supplies 4 KiB LBAs.
+        extra_args='androidboot.tee_type=2 CI_UFS=1'
+        userdata=(-device ufs,id=ufs0,serial=ci -device ufs-lu,bus=ufs0,drive=data,lun=0)
     fi
     fdtput -p -t x work/smoke.dtb /chosen atag,boot "${tag[@]}"
     truncate -s 32M work/metadata.raw
@@ -167,8 +174,12 @@ for kernel in dist/Image-lk.gz work/aligned; do
         -device virtio-rng-device \
         -drive if=none,id=meta,file=work/metadata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=meta \
         -drive if=none,id=template,file=work/template.raw,format=raw,readonly=on -device virtio-blk-device,drive=template \
-        -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap -device virtio-blk-device,drive=data \
-        -append "console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007 $tee_arg" | tee "$log"
+        -drive if=none,id=data,file=work/userdata.raw,format=raw,discard=unmap "${userdata[@]}" \
+        -append "console=ttyAMA0 panic=1 oops=panic binder.debug_mask=0x8007 $extra_args" | tee "$log"
+    if [[ $kernel == work/aligned ]]; then
+        grep -F 'UFS: LU0 descriptor, 4096-byte sectors and BFQ verified' "$log"
+    fi
+    grep -F 'F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount' "$log"
     for context in binder hwbinder vndbinder; do
         grep -F "binder_context_manager: context=$context registered=1" "$log"
         grep -F "binder_context_manager: context=$context registered=0" "$log"

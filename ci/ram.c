@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "device_node.h"
@@ -62,6 +63,7 @@ int main(int argc, char **argv)
 			check_cma(0, 0);
 		}
 		puts("PASS: alternate SSMR layout");
+		tcdrain(STDOUT_FILENO);
 		reboot(RB_POWER_OFF);
 		return 1;
 	}
@@ -77,6 +79,7 @@ int main(int argc, char **argv)
 		write_record("/dev/pmsg0", marker);
 		write_record("/dev/kmsg", "<5>Pissarro console before warm reset\n");
 		puts("Requesting PSCI warm reset");
+		tcdrain(STDOUT_FILENO);
 		CHECK(reboot(RB_AUTOBOOT) == 0);
 		return 1;
 	}
@@ -91,6 +94,7 @@ int main(int argc, char **argv)
 	fclose(previous);
 	CHECK(found);
 	puts("PASS: private CMA and warm-reset pmsg + console");
+	tcdrain(STDOUT_FILENO);
 	reboot(RB_POWER_OFF);
 	return 1;
 }

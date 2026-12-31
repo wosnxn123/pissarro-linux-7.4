@@ -11,8 +11,10 @@ make_kernel rustavailable
 cat port/android.config port/mt6877/mt6877.config port/touch/touch.config port/display/display.config \
     port/usb/usb.config port/gpu/gpu.config port/nfc/nfc.config port/haptic/haptic.config \
     port/tee/tee.config port/audio/audio.config port/radio/radio.config > work/requested.config
-# The virtual USB, display and audio links live only in the CI initramfs.
-printf '%s\n' CONFIG_USB_DUMMY_HCD=m CONFIG_DRM_VKMS=m CONFIG_SND_ALOOP=m >> work/requested.config
+# The virtual UFS controller, PCI host, USB, display and audio drivers are
+# modules loaded only from the CI initramfs. The phone's UFS is built in.
+printf '%s\n' CONFIG_USB_DUMMY_HCD=m CONFIG_DRM_VKMS=m CONFIG_SND_ALOOP=m \
+    CONFIG_PCI=y CONFIG_PCI_HOST_GENERIC=m CONFIG_SCSI_UFSHCD_PCI=m >> work/requested.config
 make_kernel KCONFIG_ALLCONFIG="$PWD/work/requested.config" alldefconfig
 cp "$out/.config" work/logs/kernel.config
 # Hidden options and changed Kconfig dependencies can silently drop requested drivers.
@@ -28,7 +30,7 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     THERMAL_OF GENERIC_ADC_THERMAL MEDIATEK_MT6577_AUXADC \
     MT6877_LVTS_THERMAL ARM_PSCI_CPUIDLE CPU_IDLE_THERMAL \
     MFD_MT6360 REGULATOR_MT6360 CHARGER_MT6360 TOUCHSCREEN_GOODIX_GT9896 \
-    SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD \
+    SCSI_UFS_MEDIATEK SCSI_UFSHCD_PLATFORM SCSI_UFS_CRYPTO RESET_CONTROLLER BLK_DEV_SD PCI PCI_ECAM \
     EXTCON PHY_MTK_TPHY USB_MTU3_GADGET USB_CONFIGFS_F_FS USB_CONFIGFS_F_MTP USB_F_MTP LEDS_CLASS \
     ANDROID_USB_CONFIGFS_UEVENT USB_CONFIGFS_RNDIS USB_CONFIGFS_ACM USB_CONFIGFS_F_MIDI \
     DRM_MEDIATEK DRM_MEDIATEK_PISSARRO_HWC DRM_PANEL_XIAOMI_K16 PHY_MTK_MIPI_DSI COMMON_CLK_MT6877_MM \
@@ -58,6 +60,9 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
 done
 [[ $missing == 0 ]]
 grep -qx 'CONFIG_CMA_SIZE_MBYTES=0' "$out/.config"
+grep -qx 'CONFIG_PCI_HOST_GENERIC=m' "$out/.config"
+grep -qx 'CONFIG_PCI_HOST_COMMON=m' "$out/.config"
+grep -qx 'CONFIG_SCSI_UFSHCD_PCI=m' "$out/.config"
 grep -qx 'CONFIG_USB_DUMMY_HCD=m' "$out/.config"
 grep -qx 'CONFIG_DRM_VKMS=m' "$out/.config"
 grep -qx 'CONFIG_SND_ALOOP=m' "$out/.config"

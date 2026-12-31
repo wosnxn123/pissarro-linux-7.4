@@ -100,6 +100,8 @@ check_board() {
     expect s /ufshci@11270000 reset-names 'hci_rst unipro_rst crypto_rst'
     expect i /ufshci@11270000 lanes-per-direction 2
     expect i /ufshci@11270000 limit-hs-gear 4
+    expect x /ufshci@11270000 mediatek,ufs-broken-vcc ''
+    expect x /ufshci@11270000 mediatek,ufs-disable-mcq ''
     expect i /ufshci@11270000 mediatek,auto-hibern8-timer 10
     expect i /ufshci@11270000 mediatek,rpm-autosuspend-delay 2000
     expect x /ufs_mphy@11fa0000 reg '0 11fa0000 0 c000'

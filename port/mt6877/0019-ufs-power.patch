@@ -1,0 +1,218 @@
+Subject: [PATCH] ufs: restore MT6877 crypto power at HCE and Hibern8 boundaries
+
+Keep the platform firmware service separate from the newer MTK UFS SiP
+command. Use the native block crypto profile and propagate failures of
+controller restoration and pre-link negotiation to UFS error handling.
+
+--- a/include/ufs/unipro.h
++++ b/include/ufs/unipro.h
+@@ -169,7 +169,8 @@
+ #define PA_CONNECTEDRXDATALANES	0x1581
+ #define PA_RXPWRSTATUS		0x1582
+ #define PA_RXGEAR		0x1583
+-#define PA_RXTERMINATION	0x1584
++#define PA_RXTERMINATION	0x1584
++#define PA_SCRAMBLING		0x1585
+ #define PA_MAXRXPWMGEAR		0x1586
+ #define PA_MAXRXHSGEAR		0x1587
+ #define PA_PACPREQTIMEOUT	0x1590
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -5256,9 +5256,7 @@
+ 	/* enable UIC related interrupts */
+ 	ufshcd_enable_intr(hba, UFSHCD_UIC_MASK);
+ 
+-	ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+-
+-	return 0;
++	return ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+ }
+ 
+ int ufshcd_hba_enable(struct ufs_hba *hba)
+@@ -5283,7 +5281,7 @@
+ 			return ret;
+ 		}
+ 
+-		ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
++		ret = ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+ 	} else {
+ 		ret = ufshcd_hba_execute_hce(hba);
+ 	}
+@@ -5406,7 +5404,9 @@
+ 
+ link_startup:
+ 	do {
+-		ufshcd_vops_link_startup_notify(hba, PRE_CHANGE);
++		ret = ufshcd_vops_link_startup_notify(hba, PRE_CHANGE);
++		if (ret)
++			goto out;
+ 
+ 		ret = ufshcd_dme_link_startup(hba);
+ 
+--- a/drivers/ufs/host/ufs-mediatek.c
++++ b/drivers/ufs/host/ufs-mediatek.c
+@@ -188,7 +188,24 @@
+ 	}
+ }
+ 
+-static void ufs_mtk_crypto_enable(struct ufs_hba *hba)
++/* MT6877 has a separate SiP service for saving and restoring the
++ * controller encryption engine. This does not program keyslots.
++ */
++static int ufs_mtk_mt6877_fde_power(struct ufs_hba *hba, bool on)
++{
++	struct arm_smccc_res res;
++
++	arm_smccc_smc(MTK_SIP_SMC_CMD(0x270), on ? BIT(2) : BIT(1),
++		      0, 0, 0, 0, 0, 0, &res);
++	if (res.a0 != SIP_SVC_E_SUCCESS) {
++		dev_err(hba->dev, "UFS engine %s failed: %#lx\n",
++			on ? "restore" : "suspend", res.a0);
++		return -EIO;
++	}
++	return 0;
++}
++
++static void ufs_mtk_crypto_enable(struct ufs_hba *hba)
+ {
+ 	struct arm_smccc_res res;
+ 
+@@ -254,18 +271,22 @@
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 
+ 	/* The core repeats PRE_CHANGE on timeout; only success gets POST_CHANGE. */
+-	if (host->mt6877 && status == POST_CHANGE)
+-		host->hce_retry = false;
+-
+-	if (status == PRE_CHANGE) {
+-		if (host->unipro_lpm) {
+-			hba->vps->hba_enable_delay_us = 0;
+-		} else {
+-			hba->vps->hba_enable_delay_us = 600;
+-			ufs_mtk_host_reset(hba);
+-		}
+-
+-		if (hba->caps & UFSHCD_CAP_CRYPTO)
++	if (host->mt6877 && status == POST_CHANGE) {
++		host->hce_retry = false;
++		return ufs_mtk_mt6877_fde_power(hba, true);
++	}
++
++	if (status == PRE_CHANGE) {
++		if (host->unipro_lpm && !host->hce_retry) {
++			hba->vps->hba_enable_delay_us = 0;
++			if (host->mt6877)
++				host->hce_retry = true;
++		} else {
++			hba->vps->hba_enable_delay_us = 600;
++			ufs_mtk_host_reset(hba);
++		}
++
++		if (!host->mt6877 && (hba->caps & UFSHCD_CAP_CRYPTO))
+ 			ufs_mtk_crypto_enable(hba);
+ 
+ 		if (host->caps & UFS_MTK_CAP_DISABLE_AH8) {
+@@ -1598,9 +1619,17 @@
+ 	u32 tmp;
+ 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+ 
+-	ufs_mtk_get_controller_version(hba);
+-
+-	ret = ufs_mtk_unipro_set_lpm(hba, false);
++	ufs_mtk_get_controller_version(hba);
++
++	if (host->mt6877) {
++		/* LK can leave UniPro awake; only undo an actual powerdown. */
++		host->unipro_lpm = false;
++		ret = ufshcd_dme_get(hba, UIC_ARG_MIB(VS_UNIPROPOWERDOWNCONTROL), &tmp);
++		if (!ret && tmp == 1)
++			ret = ufs_mtk_unipro_set_lpm(hba, false);
++	} else {
++		ret = ufs_mtk_unipro_set_lpm(hba, false);
++	}
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1620,7 +1649,11 @@
+ 
+ 	tmp &= ~(1 << 6);
+ 
+-	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VS_SAVEPOWERCONTROL), tmp);
++	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VS_SAVEPOWERCONTROL), tmp);
++	if (ret)
++		return ret;
++	if (host->mt6877)
++		return ufshcd_dme_set(hba, UIC_ARG_MIB(PA_SCRAMBLING), 0);
+ 
+ 	/* Enable the 1144 functions setting */
+ 	if (host->ip_ver == IP_VER_MT6989) {
+@@ -1740,9 +1773,12 @@
+ 	}
+ 	ufshcd_set_link_active(hba);
+ 
+-	err = ufshcd_make_hba_operational(hba);
+-	if (err)
+-		return err;
++	err = ufshcd_make_hba_operational(hba);
++	if (err)
++		return err;
++	/* Rely restores once at HCE, then again after Hibern8 exit. */
++	if (host->mt6877)
++		return ufs_mtk_mt6877_fde_power(hba, true);
+ 
+ 	if (hba->mcq_enabled) {
+ 		ufs_mtk_config_mcq(hba, false);
+@@ -1754,14 +1790,14 @@
+ 	return 0;
+ }
+ 
+-static int ufs_mtk_link_set_lpm(struct ufs_hba *hba)
+-{
+-	int err;
+-
+-	/* Disable reset confirm feature by UniPro */
+-	ufshcd_writel(hba,
+-		      (ufshcd_readl(hba, REG_UFS_XOUFS_CTRL) & ~0x100),
+-		      REG_UFS_XOUFS_CTRL);
++static int ufs_mtk_link_set_lpm(struct ufs_hba *hba)
++{
++	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
++	int err;
++
++	/* The legacy XOUFS block has no reset-confirm override. */
++	if (!host->mt6877)
++		ufshcd_rmwl(hba, BIT(8), 0, REG_UFS_XOUFS_CTRL);
+ 
+ 	err = ufs_mtk_unipro_set_lpm(hba, true);
+ 	if (err) {
+@@ -1847,11 +1883,15 @@
+ 		return 0;
+ 	}
+ 
+-	if (ufshcd_is_link_hibern8(hba)) {
+-		err = ufs_mtk_link_set_lpm(hba);
+-		if (err)
+-			goto fail;
+-	}
++	if (ufshcd_is_link_hibern8(hba)) {
++		err = ufs_mtk_link_set_lpm(hba);
++		if (err)
++			goto fail;
++		if (host->mt6877 && ufs_mtk_mt6877_fde_power(hba, false)) {
++			ufs_mtk_unipro_set_lpm(hba, false);
++			goto fail;
++		}
++	}
+ 
+ 	if (!ufshcd_is_link_active(hba)) {
+ 		/*
+@@ -1934,7 +1974,8 @@
+ 			hba->dev->power.runtime_error);
+ 	}
+ 
+-	return 0; /* Cannot return a failure, otherwise, the I/O will hang. */
++	/* Never continue MT6877 I/O if secure state recovery also failed. */
++	return host->mt6877 ? err : 0;
+ }
+ 
+ static void ufs_mtk_dbg_register_dump(struct ufs_hba *hba)

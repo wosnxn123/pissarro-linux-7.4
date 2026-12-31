@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <termios.h>
 #include <unistd.h>
 
 int main(int argc, char **argv)
@@ -32,15 +33,18 @@ int main(int argc, char **argv)
 		}
 		size_t n = fread(text, 1, sizeof(text) - 1, f);
 		text[n] = 0;
-		printf("%s", text);
-		if (!feof(f) || n != strlen(expected) || memcmp(text, expected, n))
+		if (!feof(f) || n != strlen(expected) || memcmp(text, expected, n)) {
+			fprintf(stderr, "Expected %sGot %s", expected, text);
 			goto out;
+		}
 		fclose(f);
 	}
 	if (!access("/sys/kernel/ccci/boot", F_OK) || errno != ENOENT)
 		goto out;
 	printf("PASS: LK MD1 status %s\n", argv[1]);
 out:
+	/* reboot() does not drain the emulated PL011 transmit queue. */
+	tcdrain(STDOUT_FILENO);
 	reboot(RB_POWER_OFF);
 	return 1;
 }

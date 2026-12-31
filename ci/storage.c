@@ -64,11 +64,31 @@ static void create_mapper(const char *backing)
 	close(ctl);
 }
 
+static void check_ufs(int fd)
+{
+	char line[256];
+	int shift, sector;
+	unsigned long long count;
+	FILE *f = fopen("/sys/block/sda/device/unit_descriptor/logical_block_size", "r");
+
+	CHECK(f && fscanf(f, "%i", &shift) == 1 && shift == 12);
+	fclose(f);
+	f = fopen("/sys/block/sda/device/unit_descriptor/logical_block_count", "r");
+	CHECK(f && fscanf(f, "%llx", &count) == 1 && count == DATA_SIZE / 4096);
+	fclose(f);
+	CHECK(ioctl(fd, BLKSSZGET, &sector) == 0 && sector == (1 << shift));
+	f = fopen("/sys/block/sda/queue/scheduler", "r");
+	CHECK(f && fgets(line, sizeof(line), f) && strstr(line, "[bfq]"));
+	fclose(f);
+	puts("UFS: LU0 descriptor, 4096-byte sectors and BFQ verified");
+}
+
 /* Copy a fresh Android-format filesystem through the mapping, not under it. */
 static void prepare_disks(void)
 {
 	static char buf[MIB];
-	const char *paths[] = { "/dev/vda", "/dev/vdb", "/dev/vdc" };
+	int ufs = getenv("CI_UFS") != NULL;
+	const char *paths[] = { "/dev/vda", "/dev/vdb", ufs ? "/dev/sda" : "/dev/vdc" };
 	const char *metadata = NULL, *scratch = NULL;
 	int source = -1;
 
@@ -78,16 +98,24 @@ static void prepare_disks(void)
 		char attr[32];
 		int ro, fd;
 
-		snprintf(attr, sizeof(attr), "/sys/block/vd%c/dev", (int)('a' + i));
+		snprintf(attr, sizeof(attr), "/sys/block/%s/dev", paths[i] + 5);
+		/* ufshcd scans the LUs asynchronously, even with synchronous SCSI. */
+		if (ufs && i == 2)
+			for (int tries = 0; tries < 500 && access(attr, F_OK); ++tries)
+				usleep(10000);
 		CHECK(device_node(attr, paths[i], S_IFBLK) == 0);
 		fd = open(paths[i], O_RDONLY);
 
 		CHECK(fd >= 0 && ioctl(fd, BLKGETSIZE64, &bytes) == 0 && ioctl(fd, BLKROGET, &ro) == 0);
 		if (bytes == 32 * MIB && !ro)
 			metadata = paths[i];
-		else if (bytes == DATA_SIZE && !ro)
+		else if (bytes == DATA_SIZE && !ro) {
+			if (ufs) {
+				CHECK(i == 2);
+				check_ufs(fd);
+			}
 			scratch = paths[i];
-		else if (bytes == DATA_SIZE && ro) {
+		} else if (bytes == DATA_SIZE && ro) {
 			source = fd;
 			continue;
 		}

@@ -14,6 +14,8 @@
 	resets = <&infracfg_ao_clk 0>, <&infracfg_ao_clk 1>, <&infracfg_ao_clk 2>;
 	reset-names = "hci_rst", "unipro_rst", "crypto_rst";
 	vcc-supply = <&vemc>;
+	/* MT6877 keeps VEMC on across link and device low-power states. */
+	mediatek,ufs-broken-vcc;
 	mediatek,ufs-disable-mcq;
 	limit-hs-gear = <4>;
 	status = "okay";

@@ -15,6 +15,7 @@
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -533,6 +534,11 @@ int main(void)
 	    mount("selinuxfs", "/selinux", "selinuxfs", 0, NULL) < 0 ||
 	    mount("configfs", "/config", "configfs", 0, NULL) < 0)
 		fail("Android filesystems");
+	if (getenv("CI_UFS")) {
+		load_module("/pci-host-common.ko", "");
+		load_module("/pci-host-generic.ko", "");
+		load_module("/ufshcd-pci.ko", "");
+	}
 	check_binder("/dev/binderfs/binder");
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");
@@ -573,6 +579,7 @@ int main(void)
 	if (access("/selinux/enforce", F_OK))
 		fail("SELinux interface");
 	puts("PASS: Pissarro kernel VM smoke");
+	tcdrain(STDOUT_FILENO);
 	reboot(RB_POWER_OFF);
 	return 1;
 }
