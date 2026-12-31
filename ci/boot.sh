@@ -71,9 +71,6 @@ file /uidstats work/uidstats 755 0 0
 file /blkio work/blkio 755 0 0
 file /ram work/ram 755 0 0
 file /network work/network 755 0 0
-file /pci-host-common.ko work/out/drivers/pci/controller/pci-host-common.ko 600 0 0
-file /pci-host-generic.ko work/out/drivers/pci/controller/pci-host-generic.ko 600 0 0
-file /ufshcd-pci.ko work/out/drivers/ufs/host/ufshcd-pci.ko 600 0 0
 file /dummy_hcd.ko work/out/drivers/usb/gadget/udc/dummy_hcd.ko 600 0 0
 file /drm_shmem_helper.ko work/out/drivers/gpu/drm/drm_shmem_helper.ko 600 0 0
 file /vkms.ko work/out/drivers/gpu/drm/vkms/vkms.ko 600 0 0

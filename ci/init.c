@@ -650,11 +650,6 @@ int main(void)
 	    mount("selinuxfs", "/selinux", "selinuxfs", 0, NULL) < 0 ||
 	    mount("configfs", "/config", "configfs", 0, NULL) < 0)
 		fail("Android filesystems");
-	if (getenv("CI_UFS")) {
-		load_module("/pci-host-common.ko", "");
-		load_module("/pci-host-generic.ko", "");
-		load_module("/ufshcd-pci.ko", "");
-	}
 	check_binder("/dev/binderfs/binder");
 	check_binder("/dev/binderfs/hwbinder");
 	check_binder("/dev/binderfs/vndbinder");

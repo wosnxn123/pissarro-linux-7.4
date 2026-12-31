@@ -17,6 +17,7 @@ from update_metadata_pb2 import DeltaArchiveManifest
 
 
 MIB = 1 << 20
+UFS_SECTOR = 4096
 PAYLOAD = 3868
 MANIFEST_SIZE = 233695
 LOGICAL = ("system", "vendor", "product", "system_ext", "mi_ext")
@@ -173,19 +174,29 @@ def prepare(root):
     for name in layout:
         if name not in numbers:
             numbers[name] = next(free)
-    table = "label: gpt\nunit: sectors\n\n"
+    # Only GPT LBAs use the hardware sector size. The super metadata above
+    # and all device-mapper table extents remain in units of 512 bytes.
+    table = f"label: gpt\nunit: sectors\nsector-size: {UFS_SECTOR}\n\n"
     start = MIB
     gpt = {}
     for name in sorted(layout, key=numbers.get):
         size = layout[name]
+        if size % UFS_SECTOR:
+            raise ValueError(f"unaligned UFS extent: {name}")
         gpt[name] = start
-        table += f"vda{numbers[name]}: start={start // 512}, size={size // 512}, name={name}\n"
+        table += f"sdc{numbers[name]}: start={start // UFS_SECTOR}, size={size // UFS_SECTOR}, name={name}\n"
         start += align(size)
     path = root / "disk"
+    script = root / "lu2.layout"
+    script.write_text(table)
     with path.open("w+b", buffering=0) as disk:
         disk.truncate(start + MIB)
-        subprocess.run(["sfdisk", "--no-reread", "--no-tell-kernel", path], input=table,
+        # sfdisk in Ubuntu 24.04 assumes 512-byte sectors for regular files.
+        subprocess.run(["fdisk", "-b", str(UFS_SECTOR), path], input=f"I\n{script}\nw\n",
                        text=True, check=True)
+        disk.seek(UFS_SECTOR)
+        if disk.read(8) != b"EFI PART":
+            raise ValueError("missing 4 KiB GPT on the virtual UFS user LU")
         for name in EXT4_TYPES:
             disk.seek(gpt[name])
             blank_ext4(root, disk, name, layout[name])

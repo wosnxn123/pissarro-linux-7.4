@@ -7,13 +7,16 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from stock_ota import EARLY_EXT4, LOGICAL, RESCUE_UUID, prepare
+from stock_ota import EARLY_EXT4, LOGICAL, MIB, RESCUE_UUID, UFS_SECTOR, prepare
 
 
 class StockBoot:
     """Track first stage, policy handoff and actual second-stage coldboot."""
 
     def __init__(self):
+        self.luns = {}
+        self.lu2_partitions = set()
+        self.metadata_checked = False
         self.metadata = False
         self.avb = False
         self.policy = False
@@ -30,8 +33,26 @@ class StockBoot:
         self.rescue = False
 
     def accept(self, line):
-        if "__mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success" in line:
-            self.metadata = True
+        # SCSI assigns disk letters asynchronously. Resolve the user LU by
+        # its address, then require the stock fs_mgr to use that disk, not
+        # just a successful mount from a similarly named virtual partition.
+        if not self.metadata:
+            disk = re.search(r"sd \d+:0:0:([012]): \[(sd[a-z]+)\] \d+ (\d+)-byte logical blocks:", line)
+            if disk:
+                if int(disk[3]) != UFS_SECTOR:
+                    raise RuntimeError(f"Unexpected UFS geometry: {line}")
+                self.luns[int(disk[1])] = disk[2]
+            user = self.luns.get(2)
+            if user and f" {user}: " in line:
+                self.lu2_partitions.update(line.split(f" {user}: ", 1)[1].split())
+            if user and line.rstrip().endswith(f"Running /system/bin/e2fsck on /dev/block/{user}13"):
+                self.metadata_checked = True
+            if "__mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success" in line:
+                if (len(set(self.luns.values())) != 3 or not self.metadata_checked or
+                        not {f"{user}{n}" for n in (13, 32, 61)} <= self.lu2_partitions):
+                    raise RuntimeError(f"Xiaomi first stage did not mount UFS LU2 metadata: {vars(self)}")
+                print(f"Xiaomi first stage: 3 UFS LUs, 4 KiB GPT on {user}, metadata #13 checked and mounted")
+                self.metadata = True
         if "Returning avb_handle with status: Success" in line:
             self.avb = True
         if self.avb and "Built verity table:" in line and "restart_on_corruption" in line:
@@ -91,15 +112,28 @@ def boot(root, uri=None):
            "-serial", "stdio", "-no-reboot", "-nic", "none", "-kernel", root / "repacked/kernel",
            "-initrd", root / "repacked/ramdisk"]
     if uri:
+        # Only the final LU has a GPT. Keep the two small boot LUs empty,
+        # and give all writes to the authenticated OTA disk a private COW layer.
+        cmd += ["-device", "ufs,id=ufs0,serial=ci"]
+        for lu, size in enumerate((4, 8)):
+            image = root / f"lu{lu}"
+            with image.open("wb") as f:
+                f.truncate(size * MIB)
+            cmd += ["-drive", f"file={image},format=raw,if=none,id=lu{lu}",
+                    "-device", f"ufs-lu,bus=ufs0,drive=lu{lu},lun={lu}"]
         cmd += ["-drive", f"file={uri},format=raw,if=none,id=stock",
-                "-device", "virtio-blk-device,bus=virtio-mmio-bus.0,drive=stock"]
+                "-device", "ufs-lu,bus=ufs0,drive=stock,lun=2"]
         # The controller differs, but use the same /aliases/bootdevice path
         # as the phone. Never replace Xiaomi's init scripts or ueventd rules.
         dtb = root / "virt.dtb"
         subprocess.run(["qemu-system-aarch64", "-machine", f"virt,gic-version=3,dumpdtb={dtb}",
                         "-cpu", os.environ["QEMU_CPU"], "-smp", "8", "-m", "2048", "-display", "none", "-nic", "none"],
                        check=True, timeout=15)
-        subprocess.run(["fdtput", "-p", "-t", "s", dtb, "/aliases", "bootdevice", "/virtio_mmio@a000000"], check=True)
+        # Android walks from each SCSI disk to its first platform parent.
+        # On virt that is the PCI host bridge, not the UFS PCI function.
+        nodes = subprocess.check_output(["fdtget", "-l", dtb, "/"], text=True).splitlines()
+        bridge, = [node for node in nodes if node.startswith("pcie@")]
+        subprocess.run(["fdtput", "-p", "-t", "s", dtb, "/aliases", "bootdevice", "/" + bridge], check=True)
         cmd += ["-dtb", dtb]
         args += " androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
         # Android manages tracefs itself. Use the Binder driver's optional
@@ -143,7 +177,7 @@ def boot(root, uri=None):
                 if "init first stage started!" in line:
                     started = True
                 if stock:
-                    if started and stock.accept(line):
+                    if stock.accept(line) and started:
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
                               "second-stage init, ueventd coldboot, three registered Binder context managers, "
                               "Xiaomi overlays, five vendor ext4 mounts, ZRAM swap and the rescue volume.")
