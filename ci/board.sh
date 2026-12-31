@@ -196,6 +196,33 @@ THERMISTORS
     expect s /i2c5@11d00000/i2c-bus/pmic@34/charger compatible mediatek,mt6360-chg
     expect s /i2c5@11d00000/i2c-bus/pmic@34/charger status okay
     expect s /i2c5@11d00000/i2c-bus/pmic@34/tcpc status disabled
+    local jc=/i2c5@11d00000/i2c-bus/pmic@34/adc mainbus=/i2c11@11281000 auxbus=/i2c7@11d01000 pumpbus
+    expect s "$jc" compatible mediatek,mt6360-adc
+    expect s "$jc" status okay
+    expect s /aliases i2c11 "$mainbus"
+    expect s "$mainbus" compatible mediatek,mt6877-i2c
+    expect i "$mainbus" clocks "$(fdtget -t i "$tree" /syscon@11282000 phandle) 1 $infra 45"
+    expect i "$mainbus" pinctrl-0 "$(fdtget -t i "$tree" /pinctrl/pump-i2c11-pins phandle)"
+    expect x /pinctrl/pump-i2c11-pins/pins-bus pinmux '3e02 3f02'
+    [[ $(fdtget -l "$tree" "$mainbus/i2c-bus") == pump@66 ]]
+    for pumpbus in "$mainbus" "$auxbus"; do
+        expect i "$pumpbus" clock-frequency 400000
+        expect i "$pumpbus" clock-div 1
+        expect s "$pumpbus/i2c-bus/pump@66" compatible xiaomi,pissarro-pump
+        expect x "$pumpbus/i2c-bus/pump@66" reg '66 51'
+    done
+    expect x "$auxbus/i2c-bus/pump@66" xiaomi,secondary ''
+    if fdtget "$tree" "$mainbus/i2c-bus/pump@66" xiaomi,secondary 2>/dev/null; then return 1; fi
+    expect x "$mainbus/sc8551_i2c11@66" reg 66
+    expect x "$auxbus/sc8551_i2c7@66" reg 66
+    expect s "$mainbus/ln8000@51" compatible lionsemi,ln8000
+    expect s "$auxbus/ln8000-secondary@51" compatible lionsemi,ln8000-secondary
+    expect i /charger-thermal io-channels "$(fdtget -t i "$tree" "$jc" phandle) 8"
+    expect i /charger-thermal master-supply "$(fdtget -t i "$tree" "$mainbus/i2c-bus/pump@66" phandle)"
+    expect i /charger-thermal slave-supply "$(fdtget -t i "$tree" "$auxbus/i2c-bus/pump@66" phandle)"
+    expect i /thermal-zones/mtktscharger thermal-sensors "$(fdtget -t i "$tree" /charger-thermal phandle)"
+    expect i /thermal-zones/mtktscharger/trips/critical temperature 120000
+    expect i /thermal-zones/mtktscharger polling-delay 2000
     expect s /i2c9@11d03000/i2c-bus/fuel-gauge@55 compatible xiaomi,pissarro-gauge
     expect x /i2c9@11d03000/i2c-bus/fuel-gauge@55 reg 55
     expect i /i2c9@11d03000 clock-frequency 400000

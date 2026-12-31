@@ -13,7 +13,7 @@ expect i "$hap_bus" clock-div 1
 expect i "$hap_bus" clocks "$hap_clk 1 $infra 45"
 expect i "$hap_bus" pinctrl-0 "$(fdtget -t i "$tree" /pinctrl/haptic-i2c7-pins phandle)"
 expect x /pinctrl/haptic-i2c7-pins/pins-bus pinmux '8601 8701'
-[[ $(fdtget -l "$tree" "$hap_bus/i2c-bus") == haptic@5a ]]
+[[ $(fdtget -l "$tree" "$hap_bus/i2c-bus" | sort) == $'haptic@5a\npump@66' ]]
 expect s "$hap_node" compatible awinic,awinic_haptic
 expect x "$hap_node" reg 5a
 expect i "$hap_node" pinctrl-0 "$(fdtget -t i "$tree" /pinctrl/haptic-pins phandle)"

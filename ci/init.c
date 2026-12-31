@@ -29,6 +29,7 @@
 #include "../port/mt6877/linux/drivers/rtc/pissarro-rtc.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_lvts_cal.h"
 #include "../port/mt6877/linux/drivers/thermal/mediatek/mt6877_pmic_cal.h"
+#include "../port/mt6877/linux/drivers/thermal/mediatek/pissarro_charger_cal.h"
 #include "../port/radio/linux/drivers/misc/mediatek/connectivity/common/mt6635_temp.h"
 
 static void fail(const char *message)
@@ -144,6 +145,24 @@ static void check_power_temperatures(void)
 	    !pissarro_pack_deci_c(3330, &t) || t != 600 ||
 	    pissarro_pack_deci_c(0, &t) || pissarro_pack_deci_c(0xffff, &t))
 		fail("Pissarro battery temperature / critical boundary");
+	if (!sc8551_adc_ready(0x81, 0, 1) || sc8551_adc_ready(0x81, 0, 0) ||
+	    sc8551_adc_ready(0x80, 1, 1) || sc8551_adc_ready(0, 0, 1) ||
+	    !sc8551_die_deci_c(0x80, 11, &t) || t != -55 ||
+	    !sc8551_die_deci_c(1, 2, &t) || t != 1290 || sc8551_die_deci_c(0xff, 0xff, &t))
+		fail("SC8551A enable mask / signed die sample");
+	if (!ln8000_adc_ready(0x20, 0x3e, 0, 1) || ln8000_adc_ready(0x20, 0x1e, 0, 1) ||
+	    ln8000_adc_ready(0x40, 0x3e, 0, 1) || ln8000_adc_ready(0xc0, 0x3e, 2, 1) ||
+	    !ln8000_die_deci_c(0x8b, 0xfd, &t) || t != 300 ||
+	    !ln8000_die_deci_c(0xf8, 0x0e, &t) || t != -100 ||
+	    !ln8000_die_deci_c(0xdc, 8, &t) || t != 1600 ||
+	    ln8000_die_deci_c(0x84, 15, &t) || ln8000_die_deci_c(0, 0, &t))
+		fail("LN8000 shutdown, adjacent ADC bits and die limits");
+	if (!pissarro_charge_temp(100, 309, 289, &t) || t != 27000 ||
+	    !pissarro_charge_temp(190, 1200, 1200, &t) || t != 119000 ||
+	    !pissarro_charge_temp(191, 1200, 1200, &t) || t != 120000 ||
+	    pissarro_charge_temp(0xffff, 250, 250, &t) || pissarro_charge_temp(0, 250, 250, &t))
+		fail("MT6360 plus dual pump thermal trip");
+	puts("MT6360 TEMP_JC, SC8551A and LN8000 charger samples passed");
 	/* ELR8: no trim, valid trim, missing slope id, both slope signs,
 	 * invalid golden reference and corrupt VTS. mV rounding is significant.
 	 */

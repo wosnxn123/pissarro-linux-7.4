@@ -1,0 +1,26 @@
+Subject: [PATCH] thermal: mediatek: read the Pissarro BBC and both pump dies
+
+--- a/drivers/thermal/mediatek/Kconfig
++++ b/drivers/thermal/mediatek/Kconfig
+@@ -25,6 +25,14 @@
+ 	  MT6877 Pissarro boards. The existing IIO provider owns all ADC
+ 	  conversions, including the headset and oscillator channels.
+ 
++config PISSARRO_CHARGER_THERMAL
++	bool "Pissarro MT6360 and dual pump monitor"
++	depends on ARCH_MEDIATEK && MTK_THERMAL=y && MEDIATEK_MT6360_ADC=y
++	depends on I2C=y && POWER_SUPPLY=y
++	help
++	  Monitor MT6360 junction temperature and both SC8551A or LN8000
++	  pump dies. Does not control charging or reprogram the pumps.
++
+ config MTK_SOC_THERMAL
+ 	tristate "AUXADC temperature sensor driver for MediaTek SoCs"
+ 	depends on HAS_IOMEM
+--- a/drivers/thermal/mediatek/Makefile
++++ b/drivers/thermal/mediatek/Makefile
+@@ -2,3 +2,4 @@
+ obj-$(CONFIG_MTK_LVTS_THERMAL)	+= lvts_thermal.o
+ obj-$(CONFIG_MT6877_LVTS_THERMAL) += mt6877_lvts.o
+ obj-$(CONFIG_MT6877_PMIC_THERMAL) += mt6877_pmic.o
++obj-$(CONFIG_PISSARRO_CHARGER_THERMAL) += pissarro_charger.o

@@ -108,9 +108,10 @@
 				status = "disabled";
 			};
 
-			adc {
+			mt6360_adc: adc {
 				compatible = "mediatek,mt6360-adc";
-				status = "disabled";
+				#io-channel-cells = <1>;
+				status = "okay";
 			};
 
 			led-controller {

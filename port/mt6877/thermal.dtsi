@@ -29,6 +29,49 @@
 #include "ncp15wf104.dtsi"
 };
 
+/* The two charge-pump footprints have the same alternate I2C addresses.
+ * Use the bus, not probe order, for Xiaomi's cp_master and cp_slave.
+ */
+&pio {
+	pump_i2c11_pins: pump-i2c11-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO62__FUNC_SCL11>, <PINMUX_GPIO63__FUNC_SDA11>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+&i2c11 {
+	compatible = "mediatek,mt6877-i2c";
+	clock-div = <1>;
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pump_i2c11_pins>;
+	status = "okay";
+
+	i2c-bus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cp_master: pump@66 {
+			compatible = "xiaomi,pissarro-pump";
+			reg = <0x66>, <0x51>;
+			reg-names = "sc8551a", "ln8000";
+		};
+	};
+};
+
+&i2c7 {
+	i2c-bus {
+		cp_slave: pump@66 {
+			compatible = "xiaomi,pissarro-pump";
+			reg = <0x66>, <0x51>;
+			reg-names = "sc8551a", "ln8000";
+			xiaomi,secondary;
+		};
+	};
+};
+
 /* Use only the CPU-local PSCI state from Pissarro. The cluster and system
  * states require MediaTek power coordination that generic PSCI cannot do.
  */
@@ -93,7 +136,26 @@
 		io-channel-names = "chip", "vcore", "vproc", "vgpu", "tsx", "dcxo";
 	};
 
+	charger_temp: charger-thermal {
+		compatible = "xiaomi,pissarro-charger-thermal";
+		io-channels = <&mt6360_adc 8>;
+		io-channel-names = "temp-jc";
+		master-supply = <&cp_master>;
+		slave-supply = <&cp_slave>;
+		#thermal-sensor-cells = <0>;
+	};
+
 	thermal-zones {
+		/* Separate from charger_therm, the board NTC on AUXADC7. */
+		mtktscharger {
+			thermal-sensors = <&charger_temp>;
+			polling-delay-passive = <0>;
+			polling-delay = <2000>;
+			trips {
+				critical { temperature = <120000>; hysteresis = <0>; type = "critical"; };
+			};
+		};
+
 		/* MT6877 tzbatt_initcfg.h enables only trip 0. Use a clean
 		 * shutdown rather than the old sysrst cooler's forced reset.
 		 */
