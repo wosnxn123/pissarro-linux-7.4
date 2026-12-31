@@ -42,7 +42,7 @@ jobs:
             clang-18 llvm-18 libclang-18-dev lld-18 ccache device-tree-compiler \
             gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm \
             gcc-arm-linux-gnueabihf libc6-dev-armhf-cross e2fsprogs f2fs-tools \
-            fdisk nbdkit-plugin-python python3-protobuf protobuf-compiler
+            fdisk nbdkit-plugin-python python3-protobuf protobuf-compiler fsverity openssl
           echo "KBUILD_BUILD_TIMESTAMP=$(git log -1 --format=%cD)" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: sources
@@ -79,9 +79,9 @@ jobs:
       - name: Build Android and storage-free RAM diagnostic ARM64 kernels separately
         id: kernel
         run: bash ci/kernel.sh
-      - name: Test CPU, thermals, CMA, reset, LK, M4U, storage, HWC, PCM, USB accessory audio and the RAM probe
+      - name: Test LK, M4U, UFS, FBE key reload, OTA checkpoints, signed IncFS, hardware interfaces and the RAM probe
         run: bash ci/boot.sh
-      - name: Check CCCI and LK MD1, radio firmware, boot v2 and Xiaomi Android from 4 KiB UFS LU2 through Binder and ZRAM
+      - name: Check CCCI, MD1, radio, boot v2 and Xiaomi Android through the late-fs userdata handoff on UFS LU2
         if: ${{ !cancelled() && steps.kernel.outcome == 'success' && hashFiles('work/ram-only-parts/initramfs.cpio.gz') != '' }}
         timeout-minutes: 17
         run: |

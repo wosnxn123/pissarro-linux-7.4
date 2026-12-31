@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Runs in the CI initramfs only. Test data and both keys are new on each boot. */
+/* Runs in the CI initramfs only. Test data and keys are new on each boot. */
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/dm-ioctl.h>
 #include <linux/fs.h>
 #include <linux/fscrypt.h>
 #include <linux/fsverity.h>
+#include <linux/keyctl.h>
+#include <mntent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +15,7 @@
 #include <sys/mount.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include "device_node.h"
@@ -191,26 +195,90 @@ static void prepare_disks(void)
 	puts("ext4 /metadata and dm-default-key 4096-byte sectors ready");
 }
 
-static void mount_data(const unsigned char *key, struct fscrypt_policy_v2 *policy)
+/* Android 13 vold remounts with the options printed by F2FS, not just
+ * those in fstab. This also checks that 7.4 can parse its own output. */
+static void checkpoint_options(char *options, size_t size, int disabled)
+{
+	FILE *f = setmntent("/proc/mounts", "r");
+	struct mntent *ent;
+	char line[4096];
+
+	CHECK(f);
+	while ((ent = getmntent_r(f, &(struct mntent){}, line, sizeof(line)))) {
+		if (strcmp(ent->mnt_dir, "/data"))
+			continue;
+		CHECK(!strcmp(ent->mnt_type, "f2fs") && hasmntopt(ent, "inlinecrypt"));
+		CHECK(!!hasmntopt(ent, "checkpoint=disable:0") == disabled);
+		CHECK(hasmntopt(ent, "noflush_merge") && hasmntopt(ent, "fsync_mode=nobarrier"));
+		char *rest = ent->mnt_opts, *opt;
+		size_t used = 0;
+		while ((opt = strsep(&rest, ","))) {
+			if (!strcmp(opt, "rw") || !strcmp(opt, "nosuid") || !strcmp(opt, "nodev") ||
+			    !strcmp(opt, "noatime"))
+				continue;
+			int n = snprintf(options + used, size - used, "%s%s", used ? "," : "", opt);
+			CHECK(n > 0 && (size_t)n < size - used);
+			used += n;
+		}
+		endmntent(f);
+		return;
+	}
+	CHECK(0);
+}
+
+static void commit_checkpoint(void)
+{
+	char opts[4096];
+
+	checkpoint_options(opts, sizeof(opts), 1);
+	CHECK(strlen(opts) + sizeof(",checkpoint=enable") <= sizeof(opts));
+	strcat(opts, ",checkpoint=enable");
+	CHECK(mount("none", "/data", "f2fs", MS_REMOUNT | MOUNT_FLAGS, opts) == 0);
+	checkpoint_options(opts, sizeof(opts), 0);
+}
+
+static struct fscrypt_key_specifier install_key(int dir, long ring, const char *name)
 {
 	union {
 		struct fscrypt_add_key_arg arg;
 		unsigned char buf[sizeof(struct fscrypt_add_key_arg) + 64];
 	} add = {};
+	union {
+		struct fscrypt_provisioning_key_payload key;
+		unsigned char buf[sizeof(struct fscrypt_provisioning_key_payload) + 64];
+	} saved = {};
 
-	CHECK(mount("/dev/dm-0", "/data", "f2fs", MOUNT_FLAGS, DATA_OPTIONS) == 0);
-	int dir = open("/data", O_RDONLY | O_DIRECTORY);
-	CHECK(dir >= 0);
 	add.arg.key_spec.type = FSCRYPT_KEY_SPEC_TYPE_IDENTIFIER;
 	add.arg.raw_size = 64;
-	memcpy(add.arg.raw, key, 64);
+	CHECK(getrandom(add.arg.raw, 64, 0) == 64);
 	CHECK(ioctl(dir, FS_IOC_ADD_ENCRYPTION_KEY, &add.arg) == 0);
-	memcpy(policy->master_key_identifier, add.arg.key_spec.u.identifier, FSCRYPT_KEY_IDENTIFIER_SIZE);
-	explicit_bzero(&add, sizeof(add));
-	close(dir);
+	saved.key.type = add.arg.key_spec.type;
+	memcpy(saved.key.raw, add.arg.raw, 64);
+	CHECK(syscall(SYS_add_key, "fscrypt-provisioning", name, &saved, sizeof(saved.buf), ring) > 0);
+	explicit_bzero(&saved, sizeof(saved));
+	explicit_bzero(add.arg.raw, 64);
+	return add.arg.key_spec;
 }
 
-int main(void)
+static void key_status(int dir, struct fscrypt_key_specifier key, unsigned int status)
+{
+	struct fscrypt_get_key_status_arg arg = { .key_spec = key };
+
+	CHECK(ioctl(dir, FS_IOC_GET_ENCRYPTION_KEY_STATUS, &arg) == 0 && arg.status == status);
+}
+
+static void reload_key(int dir, long ring, const char *name, struct fscrypt_key_specifier key)
+{
+	long id = syscall(SYS_keyctl, KEYCTL_SEARCH, ring, "fscrypt-provisioning", name, 0);
+	struct fscrypt_add_key_arg add = { .key_spec.type = key.type, .key_id = id };
+
+	CHECK(id > 0 && ioctl(dir, FS_IOC_ADD_ENCRYPTION_KEY, &add) == 0);
+	CHECK(!memcmp(add.key_spec.u.identifier, key.u.identifier, FSCRYPT_KEY_IDENTIFIER_SIZE));
+	key_status(dir, key, FSCRYPT_KEY_STATUS_PRESENT);
+	CHECK(syscall(SYS_keyctl, KEYCTL_UNLINK, id, ring) == 0);
+}
+
+static void set_policy(const char *name, struct fscrypt_key_specifier key)
 {
 	struct fscrypt_policy_v2 policy = {
 		.version = FSCRYPT_POLICY_V2,
@@ -218,6 +286,48 @@ int main(void)
 		.filenames_encryption_mode = FSCRYPT_MODE_AES_256_CTS,
 		.flags = FSCRYPT_POLICY_FLAG_IV_INO_LBLK_64 | FSCRYPT_POLICY_FLAGS_PAD_16,
 	};
+	struct fscrypt_get_policy_ex_arg get = { .policy_size = sizeof(get.policy) };
+
+	memcpy(policy.master_key_identifier, key.u.identifier, FSCRYPT_KEY_IDENTIFIER_SIZE);
+	CHECK(mkdir(name, 0700) == 0);
+	int fd = open(name, O_RDONLY | O_DIRECTORY);
+	CHECK(fd >= 0 && ioctl(fd, FS_IOC_SET_ENCRYPTION_POLICY, &policy) == 0);
+	CHECK(ioctl(fd, FS_IOC_GET_ENCRYPTION_POLICY_EX, &get) == 0 &&
+	      get.policy_size == sizeof(policy) && !memcmp(&policy, &get.policy.v2, sizeof(policy)));
+	close(fd);
+}
+
+static void shared_storage(void)
+{
+	struct fsxattr attr;
+	int flags, fd;
+
+	CHECK(mkdir("/data/media", 0700) == 0);
+	fd = open("/data/media", O_RDONLY | O_DIRECTORY);
+	CHECK(fd >= 0 && ioctl(fd, FS_IOC_GETFLAGS, &flags) == 0);
+	flags |= FS_CASEFOLD_FL;
+	CHECK(ioctl(fd, FS_IOC_SETFLAGS, &flags) == 0);
+	CHECK(ioctl(fd, FS_IOC_FSGETXATTR, &attr) == 0);
+	attr.fsx_projid = 10123;
+	attr.fsx_xflags |= FS_XFLAG_PROJINHERIT;
+	CHECK(ioctl(fd, FS_IOC_FSSETXATTR, &attr) == 0);
+	close(fd);
+	fd = open("/data/media/Photo.JPG", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	CHECK(fd >= 0 && write(fd, "image", 5) == 5);
+	close(fd);
+}
+
+static void read_de(void)
+{
+	char buf[4];
+	int fd = open("/data/de/boot", O_RDONLY);
+
+	CHECK(fd >= 0 && read(fd, buf, 4) == 4 && !memcmp(buf, "boot", 4));
+	close(fd);
+}
+
+int main(void)
+{
 	struct fsverity_enable_arg enable = {
 		.version = 1, .hash_algorithm = FS_VERITY_HASH_ALG_SHA256, .block_size = 4096,
 	};
@@ -225,16 +335,24 @@ int main(void)
 		struct fsverity_digest digest;
 		unsigned char buf[sizeof(struct fsverity_digest) + 32];
 	} measured = {};
-	unsigned char key[64], payload[8193], result[sizeof(payload)];
-	int fd;
+	unsigned char payload[8193], result[sizeof(payload)];
+	int fd, dir;
 
 	prepare_disks();
-	CHECK(getrandom(key, sizeof(key), 0) == sizeof(key));
-	mount_data(key, &policy);
-	CHECK(mkdir("/data/ce", 0700) == 0);
-	fd = open("/data/ce", O_RDONLY | O_DIRECTORY);
-	CHECK(fd >= 0 && ioctl(fd, FS_IOC_SET_ENCRYPTION_POLICY, &policy) == 0);
+	long ring = syscall(SYS_add_key, "keyring", "fscrypt", NULL, 0, KEY_SPEC_SESSION_KEYRING);
+	CHECK(ring > 0);
+	CHECK(mount("/dev/dm-0", "/data", "f2fs", MOUNT_FLAGS, DATA_OPTIONS ",checkpoint=disable:0%") == 0);
+	dir = open("/data", O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0);
+	struct fscrypt_key_specifier ce = install_key(dir, ring, "ci-ce");
+	struct fscrypt_key_specifier de = install_key(dir, ring, "ci-de");
+	set_policy("/data/ce", ce);
+	set_policy("/data/de", de);
+	fd = open("/data/de/boot", O_WRONLY | O_CREAT | O_EXCL, 0600);
+	CHECK(fd >= 0 && write(fd, "boot", 4) == 4);
 	close(fd);
+	shared_storage();
+	commit_checkpoint();
 	for (size_t i = 0; i < sizeof(payload); i++)
 		payload[i] = i ^ (i >> 8);
 	fd = open(TEST_FILE, O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -242,17 +360,39 @@ int main(void)
 	close(fd);
 	fd = open(TEST_FILE, O_RDONLY);
 	CHECK(fd >= 0 && ioctl(fd, FS_IOC_ENABLE_VERITY, &enable) == 0);
+	struct fscrypt_remove_key_arg remove = { .key_spec = ce };
+	CHECK(ioctl(dir, FS_IOC_REMOVE_ENCRYPTION_KEY, &remove) == 0);
+	CHECK(remove.removal_status_flags == FSCRYPT_KEY_REMOVAL_STATUS_FLAG_FILES_BUSY);
+	key_status(dir, ce, FSCRYPT_KEY_STATUS_INCOMPLETELY_REMOVED);
+	key_status(dir, de, FSCRYPT_KEY_STATUS_PRESENT);
+	read_de();
 	close(fd);
+	close(dir);
 	CHECK(umount("/data") == 0);
-	mount_data(key, &policy);
-	explicit_bzero(key, sizeof(key));
+	CHECK(mount("/dev/dm-0", "/data", "f2fs", MOUNT_FLAGS, DATA_OPTIONS) == 0);
+	dir = open("/data", O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0);
+	key_status(dir, ce, FSCRYPT_KEY_STATUS_ABSENT);
+	key_status(dir, de, FSCRYPT_KEY_STATUS_ABSENT);
+	CHECK(syscall(SYS_keyctl, KEYCTL_SEARCH, KEY_SPEC_SESSION_KEYRING, "keyring", "fscrypt", 0) == ring);
+	reload_key(dir, ring, "ci-de", de);
+	read_de();
+	CHECK(open(TEST_FILE, O_RDONLY) == -1 && (errno == ENOENT || errno == ENOKEY));
+	CHECK(open("/data/ce/locked", O_CREAT | O_EXCL | O_WRONLY, 0600) == -1 && errno == ENOKEY);
+	reload_key(dir, ring, "ci-ce", ce);
+	close(dir);
 	fd = open(TEST_FILE, O_RDONLY);
 	measured.digest.digest_size = 32;
 	CHECK(fd >= 0 && ioctl(fd, FS_IOC_MEASURE_VERITY, &measured) == 0);
 	CHECK(measured.digest.digest_algorithm == FS_VERITY_HASH_ALG_SHA256 && measured.digest.digest_size == 32);
 	CHECK(read(fd, result, sizeof(result)) == sizeof(result) && !memcmp(payload, result, sizeof(result)));
 	close(fd);
-	CHECK(umount("/data") == 0);
 	puts("F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount");
+	struct fsxattr attr;
+	fd = open("/data/media/photo.jpg", O_RDONLY);
+	CHECK(fd >= 0 && ioctl(fd, FS_IOC_FSGETXATTR, &attr) == 0 && attr.fsx_projid == 10123);
+	CHECK(read(fd, result, 5) == 5 && !memcmp(result, "image", 5));
+	close(fd);
+	puts("F2FS /data: CE lock, DE isolation, provisioning reload, casefold, project quota and OTA checkpoint passed");
 	return 0;
 }

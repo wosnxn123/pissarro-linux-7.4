@@ -686,6 +686,10 @@ int main(void)
 	check_program("/memory64");
 	check_program("/memory32");
 	check_program("/storage");
+	check_program("/incfs64");
+	check_program("/incfs32");
+	if (umount("/data"))
+		fail("encrypted IncFS backing volume");
 	check_program("/network");
 	check_usb();
 	check_cgroups();

@@ -1,0 +1,729 @@
+--- a/fs/Kconfig
++++ b/fs/Kconfig
+@@ -130,6 +130,7 @@
+ source "fs/autofs/Kconfig"
+ source "fs/fuse/Kconfig"
+ source "fs/overlayfs/Kconfig"
++source "fs/incfs/Kconfig"
+ 
+ menu "Caches"
+ 
+--- a/fs/Makefile
++++ b/fs/Makefile
+@@ -101,6 +101,7 @@
+ obj-$(CONFIG_ADFS_FS)		+= adfs/
+ obj-$(CONFIG_FUSE_FS)		+= fuse/
+ obj-$(CONFIG_OVERLAY_FS)	+= overlayfs/
++obj-$(CONFIG_INCREMENTAL_FS)	+= incfs/
+ obj-$(CONFIG_ORANGEFS_FS)       += orangefs/
+ obj-$(CONFIG_UDF_FS)		+= udf/
+ obj-$(CONFIG_SUN_OPENPROMFS)	+= openpromfs/
+--- a/fs/incfs/Kconfig
++++ b/fs/incfs/Kconfig
+@@ -1,15 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0
+ config INCREMENTAL_FS
+-	tristate "Incremental file system support"
+-	depends on BLOCK
+-	# incfs does not verify fsverity builtin signatures.
+-	depends on !CONFIG_FS_VERITY_BUILTIN_SIGNATURES
+-	select DECOMPRESS_LZ4
+-	select DECOMPRESS_ZSTD
++	bool "Incremental file system support"
++	depends on BLOCK && FS_VERITY && ARM64_4K_PAGES
++	select LZ4_DECOMPRESS
++	select ZSTD_DECOMPRESS
+ 	select CRYPTO_LIB_SHA256
+ 	help
+-	  Incremental FS is a read-only virtual file system that facilitates execution
+-	  of programs while their binaries are still being lazily downloaded over the
+-	  network, USB or pigeon post.
+-
+-	  To compile this file system support as a module, choose M here: the
+-	  module will be called incrementalfs.
++	  Android incremental installation. Read files while their blocks are
++	  still arriving and check their fs-verity descriptors and signatures
++	  with the same policy used by ext4 and F2FS.
+--- a/fs/incfs/verity.h
++++ b/fs/incfs/verity.h
+@@ -1,49 +1,10 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+-/*
+- * Copyright 2020 Google LLC
+- */
+-
+ #ifndef _INCFS_VERITY_H
+ #define _INCFS_VERITY_H
+ 
+-/* Arbitrary limit to bound the kmalloc() size.  Can be changed. */
+-#define FS_VERITY_MAX_SIGNATURE_SIZE	16128
++#define INCFS_MAX_VERITY_SIGNATURE_SIZE 16128
+ 
+-#ifdef CONFIG_FS_VERITY
+-
++extern const struct fsverity_operations incfs_verity_ops;
+ int incfs_ioctl_enable_verity(struct file *filp, const void __user *uarg);
+-int incfs_ioctl_measure_verity(struct file *filp, void __user *_uarg);
+ 
+-int incfs_fsverity_file_open(struct inode *inode, struct file *filp);
+-int incfs_ioctl_read_verity_metadata(struct file *filp,
+-				     const void __user *uarg);
+-
+-#else /* !CONFIG_FS_VERITY */
+-
+-static inline int incfs_ioctl_enable_verity(struct file *filp,
+-					    const void __user *uarg)
+-{
+-	return -EOPNOTSUPP;
+-}
+-
+-static inline int incfs_ioctl_measure_verity(struct file *filp,
+-					     void __user *_uarg)
+-{
+-	return -EOPNOTSUPP;
+-}
+-
+-static inline int incfs_fsverity_file_open(struct inode *inode,
+-					   struct file *filp)
+-{
+-	return -EOPNOTSUPP;
+-}
+-
+-static inline int incfs_ioctl_read_verity_metadata(struct file *filp,
+-						const void __user *uarg)
+-{
+-	return -EOPNOTSUPP;
+-}
+-
+-#endif /* !CONFIG_FS_VERITY */
+-
+ #endif
+--- a/fs/incfs/data_mgmt.h
++++ b/fs/incfs/data_mgmt.h
+@@ -345,12 +345,6 @@
+ 	/* Guaranteed set if df_hash_tree is set. */
+ 	struct incfs_df_signature *df_signature;
+ 
+-	/*
+-	 * The verity file digest, set when verity is enabled and the file has
+-	 * been opened
+-	 */
+-	struct mem_range df_verity_file_digest;
+-
+ 	struct incfs_df_verity_signature *df_verity_signature;
+ };
+ 
+--- a/fs/incfs/data_mgmt.c
++++ b/fs/incfs/data_mgmt.c
+@@ -263,7 +263,14 @@
+ 	if (IS_ERR(result))
+ 		goto out;
+ 
++	if (df->df_metadata_off < 0 || df->df_metadata_off > result->df_size ||
++	    df->df_size > result->df_size - df->df_metadata_off) {
++		incfs_free_data_file(result);
++		result = ERR_PTR(-EFSCORRUPTED);
++		goto out;
++	}
+ 	result->df_mapped_offset = df->df_metadata_off;
++	result->df_header_flags |= INCFS_FILE_MAPPED;
+ 
+ out:
+ 	dput(index_file_dentry);
+@@ -366,7 +373,6 @@
+ 	incfs_free_mtree(df->df_hash_tree);
+ 	incfs_free_bfc(df->df_backing_file_context);
+ 	kfree(df->df_signature);
+-	kfree(df->df_verity_file_digest.data);
+ 	kfree(df->df_verity_signature);
+ 	mutex_destroy(&df->df_enable_verity);
+ 	kfree(df);
+@@ -1318,6 +1324,8 @@
+ 		}
+ 	}
+ 
++	if (result >= 0 && result != dst.len)
++		result = -EFSCORRUPTED;
+ 	if (result > 0) {
+ 		int err = validate_hash_tree(bfc, f, index, dst, tmp.data);
+ 
+@@ -1494,18 +1502,17 @@
+ 	bfc = df->df_backing_file_context;
+ 	mi = df->df_mount_info;
+ 
+-	if (!df)
+-		return -ENOENT;
+-
+-	hash_tree = df->df_hash_tree;
++	hash_tree = smp_load_acquire(&df->df_hash_tree);
+ 	sig = df->df_signature;
+ 	if (!hash_tree || !sig || sig->hash_offset == 0)
+ 		return -ENOTSUPP;
+ 
++	/* Locally generated trees don't have block map slots for hash I/O. */
+ 	hash_area_base = sig->hash_offset;
+ 	hash_area_size = sig->hash_size;
+-	if (hash_area_size < block->block_index * INCFS_DATA_FILE_BLOCK_SIZE
+-				+ block->data_len) {
++	if (block->block_index >= df->df_total_block_count - df->df_data_block_count ||
++	    block->data_len != INCFS_DATA_FILE_BLOCK_SIZE ||
++	    block->block_index >= hash_area_size / INCFS_DATA_FILE_BLOCK_SIZE) {
+ 		/* Hash block goes beyond dedicated hash area of this file. */
+ 		return -ERANGE;
+ 	}
+@@ -1652,11 +1659,15 @@
+ 
+ 	verity_signature->offset = le64_to_cpu(vs->vs_offset);
+ 	verity_signature->size = le32_to_cpu(vs->vs_size);
+-	if (verity_signature->size > FS_VERITY_MAX_SIGNATURE_SIZE) {
++	if (!verity_signature->size ||
++	    verity_signature->size > INCFS_MAX_VERITY_SIGNATURE_SIZE ||
++	    verity_signature->offset > handler->md_record_offset ||
++	    verity_signature->size > handler->md_record_offset - verity_signature->offset) {
+ 		kfree(verity_signature);
+ 		return -EFAULT;
+ 	}
+ 
++	kfree(df->df_verity_signature);
+ 	df->df_verity_signature = verity_signature;
+ 	return 0;
+ }
+--- a/fs/incfs/format.h
++++ b/fs/incfs/format.h
+@@ -276,8 +276,6 @@
+  *
+  * This record will only exist for verity-enabled files with signatures. Verity
+  * enabled files without signatures do not have this record.
+- *
+- * This is obsolete, as incfs no longer checks this type of signature.
+  */
+ struct incfs_file_verity_signature {
+ 	struct incfs_md_header vs_header;
+@@ -378,7 +376,9 @@
+ 
+ int incfs_write_signature_to_backing_file(struct backing_file_context *bfc,
+ 				struct mem_range sig, u32 tree_size,
+-				loff_t *tree_offset, loff_t *sig_offset);
++				struct incfs_file_signature *pending);
++int incfs_commit_signature(struct backing_file_context *bfc,
++			   struct incfs_file_signature *pending, struct mem_range sig);
+ 
+ int incfs_write_status_to_backing_file(struct backing_file_context *bfc,
+ 				       loff_t status_offset,
+--- a/fs/incfs/format.c
++++ b/fs/incfs/format.c
+@@ -247,7 +247,7 @@
+ 
+ int incfs_write_signature_to_backing_file(struct backing_file_context *bfc,
+ 					struct mem_range sig, u32 tree_size,
+-					loff_t *tree_offset, loff_t *sig_offset)
++					struct incfs_file_signature *pending)
+ {
+ 	struct incfs_file_signature sg = {};
+ 	int result = 0;
+@@ -299,22 +299,32 @@
+ 		sg.sg_hash_tree_offset = cpu_to_le64(tree_area_pos);
+ 	}
+ 
+-	/* Write a hash tree metadata record pointing to the hash tree above. */
++	/* A generated tree isn't readable yet. Don't publish a zero root
++	 * or a partially built tree to readers after a failed enable. */
++	if (pending) {
++		*pending = sg;
++		return 0;
++	}
+ 	result = append_md_to_backing_file(bfc, &sg.sg_header);
+ err:
+ 	if (result)
+-		/* Error, rollback file changes */
+ 		truncate_backing_file(bfc, rollback_pos);
+-	else {
+-		if (tree_offset)
+-			*tree_offset = tree_area_pos;
+-		if (sig_offset)
+-			*sig_offset = rollback_pos;
+-	}
+-
+ 	return result;
+ }
+ 
++int incfs_commit_signature(struct backing_file_context *bfc,
++			   struct incfs_file_signature *pending, struct mem_range sig)
++{
++	int err;
++
++	LOCK_REQUIRED(bfc->bc_mutex);
++	err = write_to_bf(bfc, sig.data, sig.len,
++			  le64_to_cpu(pending->sg_sig_offset));
++	if (err)
++		return err;
++	return append_md_to_backing_file(bfc, &pending->sg_header);
++}
++
+ static int write_new_status_to_backing_file(struct backing_file_context *bfc,
+ 				       u32 data_blocks_written,
+ 				       u32 hash_blocks_written)
+--- a/fs/incfs/pseudo_files.c
++++ b/fs/incfs/pseudo_files.c
+@@ -225,7 +225,8 @@
+ 	if (name.len > INCFS_MAX_NAME_LEN)
+ 		return -ENAMETOOLONG;
+ 
+-	if (is_pseudo_filename(name))
++	if (!name.len || !strcmp(file_name, ".") || !strcmp(file_name, "..") ||
++	    is_pseudo_filename(name))
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < name.len; i++)
+@@ -241,38 +242,26 @@
+ 			struct path *result_path,
+ 			struct path *base_path)
+ {
+-	int dir_fd = get_unused_fd_flags(0);
+-	struct file *dir_f = NULL;
+-	int error = 0;
++	char *name;
++	int error;
+ 
+ 	if (!base_path)
+ 		base_path = &mi->mi_backing_dir_path;
+-
+-	if (dir_fd < 0)
+-		return dir_fd;
+-
+-	dir_f = dentry_open(base_path, O_RDONLY | O_NOATIME, current_cred());
+-
+-	if (IS_ERR(dir_f)) {
+-		error = PTR_ERR(dir_f);
+-		goto out;
+-	}
+-	fd_install(dir_fd, dir_f);
+-
+ 	if (!relative_path) {
+-		/* No relative path given, just return the base dir. */
+ 		*result_path = *base_path;
+ 		path_get(result_path);
+-		goto out;
++		return 0;
+ 	}
+ 
+-	error = user_path_at(dir_fd, relative_path,
+-		LOOKUP_FOLLOW | LOOKUP_DIRECTORY, result_path);
+-
+-out:
+-	close_fd(dir_fd);
+-	if (error)
+-		pr_debug("Error: %d\n", error);
++	/* No temporary fd in a possibly shared file table. Resolve only
++	 * directories below this mount, never a link into another tree. */
++	name = strndup_user(relative_path, PATH_MAX);
++	if (IS_ERR(name))
++		return PTR_ERR(name);
++	error = vfs_path_lookup(base_path->dentry, base_path->mnt, name,
++				LOOKUP_DIRECTORY | LOOKUP_BENEATH |
++				LOOKUP_NO_XDEV | LOOKUP_NO_SYMLINKS, result_path);
++	kfree(name);
+ 	return error;
+ }
+ 
+@@ -362,7 +351,7 @@
+ 
+ 		error = incfs_write_signature_to_backing_file(bfc,
+ 				raw_signature, hash_tree->hash_tree_area_size,
+-				NULL, NULL);
++			NULL);
+ 		if (error)
+ 			goto out;
+ 
+@@ -495,6 +484,9 @@
+ 		goto out;
+ 	}
+ 
++	if (args.size > MAX_LFS_FILESIZE ||
++	    args.size > (u64)INT_MAX * INCFS_DATA_FILE_BLOCK_SIZE)
++		return -EFBIG;
+ 	file_name = strndup_user(u64_to_user_ptr(args.file_name), PATH_MAX);
+ 	if (IS_ERR(file_name)) {
+ 		error = PTR_ERR(file_name);
+@@ -603,6 +595,7 @@
+ 		goto out;
+ 	}
+ 
++	index_linked = true;
+ 	error = chmod(index_file_dentry, args.mode | 0222);
+ 	if (error) {
+ 		pr_debug("incfs: chmod err: %d\n", error);
+@@ -663,7 +656,6 @@
+ 			      args.signature_size);
+ 	if (error)
+ 		goto out;
+-	index_linked = true;
+ 
+ 	/* Linking a file with its real name from the requested dir. */
+ 	error = incfs_link(index_file_dentry, named_file_dentry);
+@@ -827,7 +819,8 @@
+ 	}
+ 
+ 	source_file_size = le64_to_cpu(size_attr_value);
+-	if (args.source_offset + args.size > source_file_size) {
++	if (args.source_offset > source_file_size ||
++	    args.size > source_file_size - args.source_offset) {
+ 		pr_warn("Mapped file out of range\n");
+ 		error = -EINVAL;
+ 		goto out;
+@@ -840,8 +833,8 @@
+ 	if (error)
+ 		goto out;
+ 
+-	if (parent_dir_path.dentry == mi->mi_index_dir) {
+-		/* Can't create a file directly inside .index */
++	if (parent_dir_path.dentry == mi->mi_index_dir ||
++	    parent_dir_path.dentry == mi->mi_incomplete_dir) {
+ 		error = -EBUSY;
+ 		goto out;
+ 	}
+--- a/fs/incfs/vfs.c
++++ b/fs/incfs/vfs.c
+@@ -116,7 +116,7 @@
+ 	.setattr = incfs_setattr,
+ };
+ 
+-WRAP_DIR_ITER(iterate_incfs_dir) // FIXME!
++WRAP_DIR_ITER(iterate_incfs_dir)
+ static const struct file_operations incfs_dir_fops = {
+ 	.llseek = generic_file_llseek,
+ 	.read = generic_read_dir,
+@@ -213,6 +213,11 @@
+ 				  const char *name, const void *buffer,
+ 				  size_t size, int flags)
+ {
++	/* The real size, immutable identity and verity state are managed
++	 * by the backing file format, not by xattrs on the public view. */
++	if (!strcmp(name, INCFS_XATTR_SIZE_NAME) || !strcmp(name, INCFS_XATTR_ID_NAME) ||
++	    !strcmp(name, INCFS_XATTR_VERITY_NAME))
++		return -EPERM;
+ 	return incfs_setxattr(idmap, d, name, (void *)buffer, size, flags);
+ }
+ 
+@@ -423,27 +428,26 @@
+ 	struct inode *backing_inode = d_inode(backing_dir);
+ 
+ 	index_dentry = incfs_lookup_dentry(backing_dir, name);
+-	if (!index_dentry) {
+-		return ERR_PTR(-EINVAL);
+-	} else if (IS_ERR(index_dentry)) {
++	if (IS_ERR(index_dentry))
+ 		return index_dentry;
+-	} else if (d_really_is_positive(index_dentry)) {
+-		/* Index already exists. */
++	if (d_is_positive(index_dentry)) {
++		if (!d_is_dir(index_dentry)) {
++			dput(index_dentry);
++			return ERR_PTR(-ENOTDIR);
++		}
+ 		*created = false;
+ 		return index_dentry;
+ 	}
+-
+-	/* Index needs to be created. */
+-	inode_lock_nested(backing_inode, I_MUTEX_PARENT);
++	dput(index_dentry);
++	index_dentry = start_creating_noperm(backing_dir, &QSTR(name));
++	if (IS_ERR(index_dentry))
++		return index_dentry;
+ 	index_dentry = vfs_mkdir(&nop_mnt_idmap, backing_inode, index_dentry,
+ 				 0777, NULL);
+-	inode_unlock(backing_inode);
++	if (IS_ERR(index_dentry))
++		return index_dentry;
++	end_creating_keep(index_dentry);
+ 
+-	if (IS_ERR(index_dentry)) {
+-		dput(index_dentry);
+-		return ERR_CAST(index_dentry);
+-	}
+-
+ 	if (!d_really_is_positive(index_dentry) ||
+ 		unlikely(d_unhashed(index_dentry))) {
+ 		dput(index_dentry);
+@@ -510,7 +514,6 @@
+ 
+ static int read_folio(struct file *f, struct folio *folio)
+ {
+-	struct page *page = &folio->page;
+ 	loff_t offset = 0;
+ 	loff_t size = 0;
+ 	ssize_t total_read = 0;
+@@ -524,13 +527,12 @@
+ 	};
+ 
+ 	if (!df) {
+-		SetPageError(page);
+-		unlock_page(page);
++		folio_unlock(folio);
+ 		return -EBADF;
+ 	}
+ 
+-	page_start = kmap(page);
+-	offset = page_offset(page);
++	page_start = kmap_local_folio(folio, 0);
++	offset = folio_pos(folio);
+ 	block_index = (offset + df->df_mapped_offset) /
+ 		INCFS_DATA_FILE_BLOCK_SIZE;
+ 	size = df->df_size;
+@@ -541,9 +543,9 @@
+ 		goto err;
+ 	}
+ 
+-	while (offset + total_read < size) {
+-		ssize_t bytes_to_read = min_t(loff_t,
+-					      size - offset - total_read,
++	while (offset + df->df_mapped_offset + total_read < size) {
++		size_t bytes_to_read = min_t(loff_t,
++				      size - df->df_mapped_offset - offset - total_read,
+ 					      INCFS_DATA_FILE_BLOCK_SIZE);
+ 
+ 		result = read_single_page_timeouts(df, f, block_index,
+@@ -560,6 +562,10 @@
+ 		if (total_read == PAGE_SIZE)
+ 			break;
+ 	}
++	/* Mapped files may end before their source block. Check the full
++	 * source block, but never expose the suffix past EOF through mmap. */
++	total_read = min_t(loff_t, total_read,
++			   max_t(loff_t, 0, i_size_read(file_inode(f)) - offset));
+ 	kfree(tmp.data);
+ err:
+ 	if (result < 0)
+@@ -567,7 +573,7 @@
+ 	else
+ 		result = 0;
+ 	if (total_read < PAGE_SIZE)
+-		memzero_page(page, total_read, PAGE_SIZE - total_read);
++		memset(page_start + total_read, 0, PAGE_SIZE - total_read);
+ 
+ 	if (result == -EBADMSG) {
+ 		struct backing_file_context *bfc = df ? df->df_backing_file_context : NULL;
+@@ -576,14 +582,11 @@
+ 			bfc->bc_has_bad_block = 1;
+ 	}
+ 
++	flush_dcache_folio(folio);
++	kunmap_local(page_start);
+ 	if (result == 0)
+-		SetPageUptodate(page);
+-	else
+-		SetPageError(page);
+-
+-	flush_dcache_page(page);
+-	kunmap(page);
+-	unlock_page(page);
++		folio_mark_uptodate(folio);
++	folio_unlock(folio);
+ 	if (delayed_min_us)
+ 		usleep_interruptible(delayed_min_us);
+ 	return result;
+@@ -632,24 +635,21 @@
+ }
+ 
+ static void notify_unlink(struct dentry *dentry, const char *file_id_str,
+-			  const char *special_directory)
++			  const char *special_directory, bool parent_locked)
+ {
+-	struct dentry *root = dentry;
++	struct dentry *root = dentry->d_sb->s_root;
+ 	struct dentry *file = NULL;
+ 	struct dentry *dir = NULL;
+ 	int error = 0;
+-	bool take_lock = root->d_parent != root->d_parent->d_parent;
+ 
+-	while (root != root->d_parent)
+-		root = root->d_parent;
+-
+-	if (take_lock)
++	if (!parent_locked || dentry->d_parent != root)
+ 		dir = incfs_lookup_dentry(root, special_directory);
+ 	else
+ 		dir = lookup_noperm(&QSTR(special_directory), root);
+ 
+ 	if (IS_ERR(dir)) {
+ 		error = PTR_ERR(dir);
++		dir = NULL;
+ 		goto out;
+ 	}
+ 	if (d_is_negative(dir)) {
+@@ -660,6 +660,7 @@
+ 	file = incfs_lookup_dentry(dir, file_id_str);
+ 	if (IS_ERR(file)) {
+ 		error = PTR_ERR(file);
++		file = NULL;
+ 		goto out;
+ 	}
+ 	if (d_is_negative(file)) {
+@@ -726,7 +727,7 @@
+ 		goto out;
+ 	}
+ 
+-	notify_unlink(f->f_path.dentry, file_id_str, INCFS_INCOMPLETE_NAME);
++	notify_unlink(f->f_path.dentry, file_id_str, INCFS_INCOMPLETE_NAME, false);
+ 
+ out:
+ 	dput(incomplete_file_dentry);
+@@ -750,12 +751,14 @@
+ 	if (!df)
+ 		return -EBADF;
+ 
+-	if (!fd || fd->fd_fill_permission != CAN_FILL)
++	if (!fd || fd->fd_fill_permission != CAN_FILL || (df->df_header_flags & INCFS_FILE_MAPPED))
+ 		return -EPERM;
+ 
+ 	if (copy_from_user(&fill_blocks, usr_fill_blocks, sizeof(fill_blocks)))
+ 		return -EFAULT;
+ 
++	if (fill_blocks.count > INT_MAX)
++		return -E2BIG;
+ 	usr_fill_block_array = u64_to_user_ptr(fill_blocks.fill_blocks);
+ 	data_buf = (u8 *)kzalloc(data_buf_size, GFP_NOFS);
+ 	if (!data_buf)
+@@ -924,9 +927,9 @@
+ 	case FS_IOC_GETFLAGS:
+ 		return incfs_ioctl_get_flags(f, (void __user *) arg);
+ 	case FS_IOC_MEASURE_VERITY:
+-		return incfs_ioctl_measure_verity(f, (void __user *)arg);
++		return fsverity_ioctl_measure(f, (void __user *)arg);
+ 	case FS_IOC_READ_VERITY_METADATA:
+-		return incfs_ioctl_read_verity_metadata(f, (void __user *)arg);
++		return fsverity_ioctl_read_metadata(f, (void __user *)arg);
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -1076,11 +1079,23 @@
+ 		err = -EBUSY;
+ 		goto out;
+ 	}
+-	inode_lock_nested(dir_node->n_backing_inode, I_MUTEX_PARENT);
++	backing_dentry = start_creating_dentry(backing_dentry->d_parent, backing_dentry);
++	if (IS_ERR(backing_dentry)) {
++		err = PTR_ERR(backing_dentry);
++		goto out;
++	}
+ 	backing_dentry = vfs_mkdir(idmap, dir_node->n_backing_inode,
+ 				   backing_dentry, mode | 0222, NULL);
+-	inode_unlock(dir_node->n_backing_inode);
+-	if (!IS_ERR(backing_dentry)) {
++	if (IS_ERR(backing_dentry)) {
++		err = PTR_ERR(backing_dentry);
++		goto out;
++	}
++	end_creating(backing_dentry);
++	if (backing_dentry != backing_path.dentry) {
++		err = -ESTALE;
++		goto out;
++	}
++	{
+ 		struct inode *inode = NULL;
+ 
+ 		if (d_really_is_negative(backing_dentry) ||
+@@ -1171,14 +1186,14 @@
+ 		error = incfs_unlink(index_file_dentry);
+ 		if (error)
+ 			goto out;
+-		notify_unlink(dentry, file_id_str, INCFS_INDEX_NAME);
++		notify_unlink(dentry, file_id_str, INCFS_INDEX_NAME, true);
+ 	}
+ 
+ 	if (d_really_is_positive(incomplete_file_dentry)) {
+ 		error = incfs_unlink(incomplete_file_dentry);
+ 		if (error)
+ 			goto out;
+-		notify_unlink(dentry, file_id_str, INCFS_INCOMPLETE_NAME);
++		notify_unlink(dentry, file_id_str, INCFS_INCOMPLETE_NAME, true);
+ 	}
+ 
+ just_unlink:
+@@ -1458,7 +1473,7 @@
+ 		if (err)
+ 			goto out;
+ 
+-		err = incfs_fsverity_file_open(inode, file);
++		err = fsverity_file_open(inode, file);
+ 		if (err)
+ 			goto out;
+ 	} else if (S_ISDIR(inode->i_mode)) {
+@@ -1795,7 +1810,7 @@
+ 	fsparam_u32("rlog_pages", Opt_rlog_pages),
+ 	fsparam_u32("rlog_wakeup_cnt", Opt_rlog_wakeup_cnt),
+ 	fsparam_flag("report_uid", Opt_report_uid),
+-	fsparam_file_or_string("sysfs_name", Opt_sysfs_name),
++	fsparam_string("sysfs_name", Opt_sysfs_name),
+ 	{}
+ };
+ 
+@@ -1902,9 +1917,15 @@
+ 	bool dir_created = false;
+ 	int error = 0;
+ 
++	if (!fc->source)
++		return -EINVAL;
++	error = super_setup_bdi(sb);
++	if (error)
++		return error;
+ 	sb->s_op = &incfs_super_ops;
++	sb->s_vop = &incfs_verity_ops;
+ 	set_default_d_op(sb, &incfs_dentry_ops);
+-	sb->s_flags |= S_NOATIME;
++	sb->s_flags |= SB_NOATIME;
+ 	sb->s_magic = INCFS_MAGIC_NUMBER;
+ 	sb->s_time_gran = 1;
+ 	sb->s_blocksize = INCFS_DATA_FILE_BLOCK_SIZE;
+@@ -1934,10 +1955,7 @@
+ 		pr_err("incfs: Error allocating mount info. %d\n", error);
+ 		goto err_put_path;
+ 	}
+-	fc->s_fs_info = mi;
+-
+ 	sb->s_fs_info = mi;
+-	mi->mi_backing_dir_path = backing_dir_path;
+ 	index_dir = open_or_create_special_dir(backing_dir_path.dentry,
+ 					       INCFS_INDEX_NAME, &dir_created);
+ 	if (IS_ERR_OR_NULL(index_dir)) {
+@@ -1985,7 +2003,6 @@
+ err_put_path:
+ 	path_put(&backing_dir_path);
+ err_deactivate:
+-	deactivate_locked_super(sb);
+ 	pr_err("incfs: mount failed %d\n", error);
+ 	return error;
+ }
+@@ -1998,7 +2015,6 @@
+ void incfs_kill_sb(struct super_block *sb)
+ {
+ 	struct mount_info *mi = sb->s_fs_info;
+-	struct inode *dinode = NULL;
+ 
+ 	pr_debug("incfs: incfs_kill_sb\n");
+ 
+@@ -2010,19 +2026,11 @@
+ 	kill_anon_super(sb);
+ 
+ 	if (mi) {
+-		if (mi->mi_backing_dir_path.dentry)
+-			dinode = d_inode(mi->mi_backing_dir_path.dentry);
++		if (mi->mi_index_dir && mi->mi_index_free)
++			incfs_rmdir(mi->mi_index_dir);
++		if (mi->mi_incomplete_dir && mi->mi_incomplete_free)
++			incfs_rmdir(mi->mi_incomplete_dir);
+ 
+-		if (dinode) {
+-			if (mi->mi_index_dir && mi->mi_index_free)
+-				vfs_rmdir(&nop_mnt_idmap, dinode,
+-					  mi->mi_index_dir, NULL);
+-
+-			if (mi->mi_incomplete_dir && mi->mi_incomplete_free)
+-				vfs_rmdir(&nop_mnt_idmap, dinode,
+-					  mi->mi_incomplete_dir, NULL);
+-		}
+-
+ 		incfs_free_mount_info(mi);
+ 		sb->s_fs_info = NULL;
+ 	}

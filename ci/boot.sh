@@ -43,7 +43,11 @@ rely_gpu=work/sources/rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-
 mkdir -p work/drm-headers/{drm,linux}
 cp work/linux/include/uapi/drm/{drm,drm_mode,drm_fourcc,mediatek_drm}.h work/drm-headers/drm/
 cp work/linux/include/uapi/linux/{bits,const,sync_file}.h work/drm-headers/linux/
+mkdir -p work/include/linux
+cp work/linux/include/uapi/linux/{incrementalfs,keyctl}.h work/include/linux/
 for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
+    "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -isystem work/include \
+        ci/incfs.c -o "work/incfs-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static ci/pcm.c -o "work/pcm-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static ci/irtx.c -o "work/irtx-$arch"
     "$arch-gcc" -Wall -Wextra -Werror -O2 -static -D__user= -isystem work/drm-headers \
@@ -63,6 +67,19 @@ for arch in aarch64-linux-gnu arm-linux-gnueabihf; do
         -isystem work/sources/bifrost/include/uapi/gpu/arm/bifrost \
         ci/mali.c "work/rely-$arch.o" -o "work/mali-$arch"
 done
+# Sign a two-block file with a short tail and a second, different payload.
+# Only public material enters this synthetic guest, never a boot artifact.
+(
+    cd work
+    umask 077
+    trap 'rm -f incfs-key.pem' EXIT
+    openssl req -x509 -newkey rsa:2048 -noenc -sha256 -days 1 -subj /CN=IncFS-CI \
+        -keyout incfs-key.pem -out incfs-cert.pem
+    openssl x509 -in incfs-cert.pem -outform der -out incfs-cert.der
+    head -c 4213 /dev/urandom > incfs-payload
+    fsverity sign incfs-payload incfs.sig --key=incfs-key.pem --cert=incfs-cert.pem
+    fsverity sign incfs-cert.der other.sig --key=incfs-key.pem --cert=incfs-cert.pem
+)
 cat > work/ramfs.list <<EOF
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
@@ -74,6 +91,12 @@ dir /config 755 0 0
 dir /metadata 755 0 0
 dir /data 755 0 0
 file /storage work/storage 755 0 0
+file /incfs64 work/incfs-aarch64-linux-gnu 755 0 0
+file /incfs32 work/incfs-arm-linux-gnueabihf 755 0 0
+file /incfs-cert.der work/incfs-cert.der 400 0 0
+file /incfs-payload work/incfs-payload 400 0 0
+file /incfs.sig work/incfs.sig 400 0 0
+file /other.sig work/other.sig 400 0 0
 file /schedtune work/schedtune 755 0 0
 file /cpufreq work/cpufreq 755 0 0
 file /uidstats work/uidstats 755 0 0
@@ -141,7 +164,7 @@ for variant in face truncated overflow oversized; do
 done
 
 truncate -s 256M work/template.raw
-mkfs.f2fs -g android -q -f work/template.raw
+mkfs.f2fs -g android -O extra_attr,project_quota,casefold -C utf8 -q -f work/template.raw
 qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=work/smoke.dtb -cpu "$QEMU_CPU" -m 1536 -smp 2 \
     -display none -nic none
 # Only the guest gets synthetic fixed framebuffer addresses. Include a
@@ -221,6 +244,7 @@ EOF
         fi
     fi
     grep -F 'F2FS /data: v2 inlinecrypt_optimized + fs-verity read back after remount' "$log"
+    grep -F 'F2FS /data: CE lock, DE isolation, provisioning reload, casefold, project quota and OTA checkpoint passed' "$log"
     grep -F 'MT6360 TEMP_JC, SC8551A and LN8000 charger samples passed' "$log"
     grep -F 'MT6877 B25G: 48 operating points, CCI maps and firmware request bounds passed' "$log"
     grep -F 'MT6360 VBUS, XMUSB350/I350 types, D+/D- routing and unplug precedence passed' "$log"
@@ -231,6 +255,7 @@ EOF
     done
     grep -F 'PASS: LK framebuffer ownership and MTK ARM_V7S translations' "$log"
     for bits in 32 64; do
+        grep -F "$bits-bit IncFS: deferred read, mapped range, signed reopen and signature rejection passed" "$log"
         grep -F "$bits-bit AOA: events, bulk traffic, teardown and USB audio frames passed" "$log"
     done
     grep -F 'PASS: Pissarro kernel VM smoke' "$log"

@@ -31,6 +31,8 @@ class StockBoot:
         self.overlays = {"/product/app", "/product/lib64", "/system/framework", "/system/lib64"}
         self.swap = False
         self.rescue = False
+        self.userdata_probe = False
+        self.mount_fstab = False
 
     def accept(self, line):
         # SCSI assigns disk letters asynchronously. Resolve the user LU by
@@ -49,7 +51,7 @@ class StockBoot:
                 self.metadata_checked = True
             if "__mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success" in line:
                 if (len(set(self.luns.values())) != 3 or not self.metadata_checked or
-                        not {f"{user}{n}" for n in (13, 32, 61)} <= self.lu2_partitions):
+                        not {f"{user}{n}" for n in (13, 32, 61, 74)} <= self.lu2_partitions):
                     raise RuntimeError(f"Xiaomi first stage did not mount UFS LU2 metadata: {vars(self)}")
                 print(f"Xiaomi first stage: 3 UFS LUs, 4 KiB GPT on {user}, metadata #13 checked and mounted")
                 self.metadata = True
@@ -96,8 +98,14 @@ class StockBoot:
             # ext4 volume after swap, not fs_mgr's earlier temporary fsck mount.
             if self.swap and f": mounted filesystem {RESCUE_UUID} r/w " in line:
                 self.rescue = True
+            # Stop at the real fs_mgr request. There is no MT6877 secure
+            # world in virt and a request to vold does not mean decryption.
+            if self.rescue and "Invalid f2fs superblock on '/dev/block/by-name/userdata'" in line:
+                self.userdata_probe = True
+            if self.userdata_probe and "Calling: /system/bin/vdc cryptfs mountFstab /dev/block/by-name/userdata /data" in line:
+                self.mount_fstab = True
         return (self.coldboot and self.cgroups and not self.managers and not self.contexts and
-                not self.early and not self.overlays and self.swap and self.rescue)
+                not self.early and not self.overlays and self.swap and self.rescue and self.mount_fstab)
 
 
 def boot(root, uri=None):
@@ -135,7 +143,7 @@ def boot(root, uri=None):
         bridge, = [node for node in nodes if node.startswith("pcie@")]
         subprocess.run(["fdtput", "-p", "-t", "s", dtb, "/aliases", "bootdevice", "/" + bridge], check=True)
         cmd += ["-dtb", dtb]
-        args += " androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
+        args += " androidboot.tee_type=2 androidboot.veritymode=enforcing " + os.environ["OTA_AVB"]
         # Android manages tracefs itself. Use the Binder driver's optional
         # context-manager log bit (15) in addition to its normal mask (7).
         args += " binder.debug_mask=0x8007"
@@ -165,6 +173,7 @@ def boot(root, uri=None):
                                                    "Optional schedtune cgroup controller is not mounted",
                                                    "Failed to setup schedtune cgroup", 'comm="kdevtmpfs"',
                                                    "Unable to open zram conf", "fs_mgr_swapon_all() failed",
+                                                   "is wiped and /data", "vdc cryptfs encryptFstab",
                                                    "Failed to open /proc/bootprof", "Failed to write /proc/bootprof",
                                                    "/dev/block/bootdevice/by-name/rescue: Can't lookup blockdev",
                                                    "Math result not representable", "cpu.uclamp.latency_sensitive': open() failed",
@@ -180,7 +189,8 @@ def boot(root, uri=None):
                     if stock.accept(line) and started:
                         print("Stock Android 13: AVB, five verity tables and mounts, SELinux policy, "
                               "second-stage init, ueventd coldboot, three registered Binder context managers, "
-                              "Xiaomi overlays, five vendor ext4 mounts, ZRAM swap and the rescue volume.")
+                              "Xiaomi overlays, five vendor ext4 mounts, ZRAM swap, rescue and the late-fs "
+                              "vdc mountFstab request for LU2 #74 (no Keymaster or /data unlock).")
                         return
                 else:
                     marker = "partition(s) not found in /sys, waiting for their uevent(s): "

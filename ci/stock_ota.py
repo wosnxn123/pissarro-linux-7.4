@@ -165,11 +165,11 @@ def prepare(root):
     # rest zero-filled; never extend boot, whose AVB footer is end-relative.
     layout = {p + "_a": max(sizes[p], 65536) if p.startswith("vbmeta") else sizes[p]
               for p in PHYSICAL}
-    layout.update(misc=4 * MIB, para=4 * MIB, super=total)
+    layout.update(misc=4 * MIB, para=4 * MIB, super=total, userdata=512 * MIB)
     layout.update(dict.fromkeys(EXT4_TYPES, 32 * MIB))
-    # Reproduce the observed GPT indices for the three critical first-stage
-    # partitions. Other indices and all physical offsets are VM-only.
-    numbers = {"metadata": 13, "boot_a": 32, "super": 61}
+    # Match the handset's first-stage and late-fs GPT indices. All physical
+    # offsets and the disposable userdata capacity are VM-only.
+    numbers = {"metadata": 13, "boot_a": 32, "super": 61, "userdata": 74}
     free = (n for n in range(1, 129) if n not in numbers.values())
     for name in layout:
         if name not in numbers:
@@ -200,6 +200,10 @@ def prepare(root):
         for name in EXT4_TYPES:
             disk.seek(gpt[name])
             blank_ext4(root, disk, name, layout[name])
+        # Nonblank opaque bytes exercise mountFstab, not the wiped-device
+        # format path. This is neither handset data nor a decryptable volume.
+        disk.seek(gpt["userdata"])
+        disk.write(os.urandom(2 * UFS_SECTOR))
         disk.seek(gpt["super"])
         disk.write(super_metadata(relative, sizes, total))
         deferred = []

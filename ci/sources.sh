@@ -36,4 +36,23 @@ fetch Rely-xcy/android_kernel_xiaomi_pissarro_rely "$rely" rely --wildcards \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/connectivity/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/drivers/misc/mediatek/gpu/gpu_mali/mali_valhall/mali-r32p1/drivers/gpu/arm/midgard/include/uapi/gpu/arm/midgard/*" \
     "android_kernel_xiaomi_pissarro_rely-$rely/arch/arm64/configs/pissarro_defconfig"
+
+# The stock vendor enables incremental installation. Fetch only the ACK
+# filesystem and its UAPI, not another kernel tree. Hash the uncompressed
+# source manifest because Gitiles can regenerate the gzip wrapper.
+ack=2b61eb911346e930d0453e4b405b52f6c17df1f1
+common=https://android.googlesource.com/kernel/common
+echo "android/kernel/common $ack" >> revisions
+mkdir -p common/fs/incfs common/include/uapi/linux
+download "$common/+archive/$ack/fs/incfs.tar.gz" incfs.tar.gz
+tar -xzf incfs.tar.gz -C common/fs/incfs --exclude=OWNERS
+download "$common/+/$ack/include/uapi/linux/incrementalfs.h?format=TEXT" incfs.b64
+base64 -d incfs.b64 > common/include/uapi/linux/incrementalfs.h
+(
+    cd common
+    export LC_ALL=C
+    sha256sum fs/incfs/{Kconfig,Makefile,*.[ch]} include/uapi/linux/incrementalfs.h > ../incfs.sha256
+)
+echo 'a9e2166c5bbe575710c0f8ef8fbc65761d455f41df655bc71fc077c48e413a74  incfs.sha256' | sha256sum -c -
+rm incfs.tar.gz incfs.b64
 wait "$linux_pid"

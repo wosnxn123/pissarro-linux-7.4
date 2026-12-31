@@ -50,7 +50,8 @@ for name in ARM64_4K_PAGES ARM64_VA_BITS_39 COMPAT SERIAL_AMBA_PL011_CONSOLE BLK
     CGROUP_FREEZER ANDROID_FREEZER_MOUNTPOINT \
     SECCOMP BPF_SYSCALL CGROUPS CPUSETS_V1 MEMCG_V1 UCLAMP_TASK_GROUP ANDROID_SCHEDTUNE FS_ENCRYPTION \
     FS_ENCRYPTION_INLINE_CRYPT CRYPTO_AES_ARM64_CE_BLK FS_VERITY DM_VERITY DM_VERITY_FEC DM_DEFAULT_KEY \
-    FS_VERITY_BUILTIN_SIGNATURES SYSTEM_DATA_VERIFICATION SYSTEM_TRUSTED_KEYRING \
+    FS_VERITY_BUILTIN_SIGNATURES SYSTEM_DATA_VERIFICATION SYSTEM_TRUSTED_KEYRING KEYS \
+    INCREMENTAL_FS LZ4_DECOMPRESS ZSTD_DECOMPRESS FUSE_FS UNICODE QUOTA QFMT_V2 \
     BLK_INLINE_ENCRYPTION_FALLBACK DM_USER EFI_PARTITION EXT4_FS EXT4_FS_SECURITY F2FS_FS EROFS_FS OVERLAY_FS \
     BLK_DEV_THROTTLING MQ_IOSCHED_DEADLINE ZRAM ZRAM_BACKEND_LZ4 SWAP DMA_SHARED_BUFFER \
     IOSCHED_BFQ BFQ_GROUP_IOSCHED ANDROID_BLKIO_BFQ TASK_IO_ACCOUNTING UID_SYS_STATS \
@@ -82,7 +83,7 @@ make_kernel -k kernel/sched/core.o kernel/sched/fair.o kernel/cgroup/cgroup.o \
     drivers/misc/uid_sys_stats.o drivers/soc/mediatek/mt6877-zmc.o kernel/cred.o kernel/exit.o kernel/fork.o fs/sync.o \
     block/bfq-iosched.o block/bfq-cgroup.o block/bfq-wf2q.o block/elevator.o drivers/block/virtio_blk.o drivers/ufs/core/ufshcd.o \
     drivers/char/hw_random/mtk-rng.o net/netfilter/xt_quota2.o net/netfilter/xt_IDLETIMER.o \
-    drivers/block/zram/zram_drv.o drivers/md/dm-default-key.o drivers/md/dm-user.o \
+    drivers/block/zram/zram_drv.o drivers/md/dm-default-key.o drivers/md/dm-user.o fs/incfs/ \
     drivers/input/touchscreen/goodix_gt9896.o drivers/input/keyboard/mtk-pmic-keys.o \
     drivers/input/keyboard/mt6779-keypad.o drivers/rtc/rtc-mt6397.o drivers/watchdog/mtk_wdt.o \
     drivers/ufs/host/{ufs-mediatek,ufshcd-pci}.o drivers/of/platform.o drivers/usb/gadget/function/f_mtp.o \
@@ -125,7 +126,7 @@ exclude=(SCSI BLK_DEV_SD SCSI_UFSHCD PHY_MTK_UFS MMC MTD BLK_DEV_NVME ATA USB_ST
          MT6877_CONNECTIVITY ARM_MT6877_CPUFREQ HW_RANDOM_MTK
          MALI_BIFROST DRM SOUND MEDIA_SUPPORT TOUCHSCREEN_GOODIX_GT9896 INPUT_AW8697_HAPTIC_K16
          NFC_PN553_DEVICES MT6877_IRTX ANDROID_BINDER_IPC_RUST RUST
-         MD EXT4_FS F2FS_FS EROFS_FS OVERLAY_FS
+         MD EXT4_FS F2FS_FS EROFS_FS OVERLAY_FS INCREMENTAL_FS
          USB_CONFIGFS_{SERIAL,NCM,RNDIS,MASS_STORAGE,F_MTP,F_ACC,F_FS,F_HID,F_MIDI,F_AUDIO_SRC,F_UAC2})
 opts=()
 for name in "${exclude[@]}"; do opts+=(-d "$name"); done

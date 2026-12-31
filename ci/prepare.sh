@@ -8,7 +8,14 @@ echo 'df84946a4ed73cf1a180ba0e277663cf6876ad670d8edc6d82998c9ac1706cbe  work/sou
 tar -xzf work/sources/linux-7.4.tar.gz --strip-components=1 -C work/linux
 # Keep git apply rooted at the extracted kernel, not the enclosing port repository.
 git -C work/linux init -q
-printf '%s\n' "port $GITHUB_SHA" 'android/kernel/common 2b61eb911346e930d0453e4b405b52f6c17df1f1' >> dist/sources
+printf '%s\n' "port $GITHUB_SHA" >> dist/sources
+
+# Keep ACK's wire and disk formats. The port provides its own adapter to
+# Linux 7.4's fs-verity code instead of ACK's unsigned-only verity.c.
+(cd work/sources/common && sha256sum -c ../incfs.sha256)
+mkdir -p work/linux/fs/incfs
+cp work/sources/common/fs/incfs/{Kconfig,Makefile,*.h,data_mgmt.c,format.c,integrity.c,main.c,pseudo_files.c,sysfs.c,vfs.c} work/linux/fs/incfs/
+cp work/sources/common/include/uapi/linux/incrementalfs.h work/linux/include/uapi/linux/
 
 apply_patch() {
     local file=$1
